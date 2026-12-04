@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from pins import CADDY_RELEASE, DIGEST, load_pins
 
 PRODUCTION_REPO = "registry.example.invalid/caddy-dns"
 PLATFORM = "linux/amd64"
+BINARY_NAME = "caddy-linux-amd64"
 MANIFEST_TYPES = ", ".join((
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -108,6 +110,32 @@ def require_image(ref, image_id, config=None):
         raise ReleaseError(f"{ref} resolved to {actual!r}; expected {image_id} {PLATFORM}")
 
 
+def package_binary(image_id, directory):
+    binary = directory / BINARY_NAME
+    container = docker("create", "--pull=never", "--platform", PLATFORM, image_id, capture=True).strip()
+    try:
+        docker("cp", "--follow-link", f"{container}:/usr/bin/caddy", str(binary))
+    finally:
+        docker("rm", "--volumes", container)
+    binary.chmod(0o755)
+    elf = subprocess.check_output(
+        ["readelf", "--wide", "--file-header", "--program-headers", "--dynamic", binary],
+        env={**os.environ, "LC_ALL": "C"}, text=True,
+    )
+    if not re.search(r"^\s*Machine:\s+Advanced Micro Devices X86-64$", elf, re.MULTILINE):
+        raise ReleaseError(f"{binary.name} is not an amd64 executable")
+    if re.search(r"^\s*INTERP\b|\(NEEDED\)", elf, re.MULTILINE):
+        raise ReleaseError(f"{binary.name} requires a dynamic loader or shared libraries")
+
+    checksum = directory / f"{binary.name}.sha256"
+    digest = hashlib.sha256()
+    with binary.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    checksum.write_text(f"{digest.hexdigest()}  {binary.name}\n", encoding="ascii")
+    return binary, checksum
+
+
 class ForgejoRelease:
     def __init__(self, tag):
         ref = f"refs/tags/{tag}"
@@ -134,27 +162,45 @@ class ForgejoRelease:
                 if error.code != 404:
                     raise
 
-    def request(self, path, data=None):
-        headers = {"Authorization": f"token {self.token}", "Accept": "application/json"}
-        if data is not None:
+    def request(self, path, payload=None, *, method=None, body=None, headers=None):
+        headers = dict(headers or {}, Authorization=f"token {self.token}", Accept="application/json")
+        if payload is not None:
             headers["Content-Type"] = "application/json"
-            data = json.dumps(data).encode()
-        return open_request(Request(self.url + path, data=data, headers=headers), timeout=15)
+            body = json.dumps(payload).encode()
+        return open_request(Request(self.url + path, data=body, headers=headers, method=method), timeout=60)
 
-    def create(self, notes):
+    def create(self, notes, assets):
         with self.request("/releases", {
             "tag_name": self.tag,
             "target_commitish": self.commit,
             "name": self.tag,
             "body": notes,
+            "draft": True,
         }) as response:
             if response.status != 201:
-                raise ReleaseError(f"Forgejo release creation returned HTTP {response.status}, expected 201")
+                raise ReleaseError(f"Forgejo draft creation returned HTTP {response.status}, expected 201")
+            release = f"/releases/{json.load(response)['id']}"
+
+        for asset in assets:
+            with asset.open("rb") as body:
+                with self.request(f"{release}/assets?name={quote(asset.name, safe='')}", body=body, headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(asset.stat().st_size),
+                }) as response:
+                    if response.status != 201:
+                        raise ReleaseError(f"uploading {asset.name} returned HTTP {response.status}, expected 201")
+
+        with self.request(release, {"draft": False}, method="PATCH") as response:
+            if response.status != 200:
+                raise ReleaseError(f"publishing Forgejo release returned HTTP {response.status}, expected 200")
 
 
 def release_notes(ref, pins):
     return (f"Pull the verified `{PLATFORM}` image:\n\n"
             f"```sh\ndocker pull {ref}\n```\n\n"
+            f"For a native install, download `{BINARY_NAME}` and `{BINARY_NAME}.sha256` from the assets.\n\n"
+            f"```sh\nsha256sum --check {BINARY_NAME}.sha256 && "
+            f"install -Dm755 {BINARY_NAME} \"$HOME/.local/bin/caddy\"\n```\n\n"
             f"- Caddy: `{pins.caddy}`\n"
             f"- `dns.providers.digitalocean`: `{pins.digitalocean}`\n"
             f"- `dns.providers.cloudflare`: `{pins.cloudflare}`\n")
@@ -176,7 +222,8 @@ def publish(args, pins, username="", password=""):
 
     require_image(args.image_id, args.image_id)
     tagged = f"{args.repo}:{args.tag}"
-    with TemporaryDirectory() as config:
+    with TemporaryDirectory(dir=args.notes_file.parent if args.local_http else None) as config:
+        assets = package_binary(args.image_id, Path(config))
         if release is not None:
             host = args.repo.split("/", 1)[0]
             # Prevent the CLI from detecting a host-level credential helper.
@@ -193,13 +240,15 @@ def publish(args, pins, username="", password=""):
         docker("pull", "--platform", PLATFORM, canonical, config=config)
         require_image(canonical, args.image_id, config=config)
 
-    notes = release_notes(canonical, pins)
-    # Keep the verified reference and versions in the log even if metadata creation fails.
-    print(notes, end="", flush=True)
-    if release is not None:
-        release.create(notes)
-    else:
-        args.notes_file.write_text(notes, encoding="utf-8")
+        notes = release_notes(canonical, pins)
+        # Keep the verified reference and versions in the log even if metadata creation fails.
+        print(notes, end="", flush=True)
+        if release is not None:
+            release.create(notes, assets)
+        else:
+            for asset in assets:
+                asset.replace(args.notes_file.parent / asset.name)
+            args.notes_file.write_text(notes, encoding="utf-8")
 
 
 def main():
@@ -212,7 +261,7 @@ def main():
         command.add_argument("--repo", default=PRODUCTION_REPO)
         command.add_argument("--local-http", action="store_true", help="use an anonymous loopback registry only")
     publish_parser.add_argument("--image-id", required=True)
-    publish_parser.add_argument("--notes-file", type=Path, help="write fixture release notes locally instead of to Forgejo")
+    publish_parser.add_argument("--notes-file", type=Path, help="write fixture notes and assets locally instead of to Forgejo")
     args = parser.parse_args()
     try:
         pins = load_pins()

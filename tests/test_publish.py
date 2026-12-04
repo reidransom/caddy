@@ -71,7 +71,8 @@ class RegistryGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             notes = Path(directory) / 'notes'
             args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
-            with patch('publish.open_request', return_value=ManifestResponse()), patch('publish.docker') as docker:
+            with (patch('publish.package_binary'), patch('publish.open_request', return_value=ManifestResponse()),
+                  patch('publish.docker') as docker):
                 docker.side_effect = lambda *args, **kwargs: f'{IMAGE} linux/amd64' if args[:2] == ('image', 'inspect') else None
                 with self.assertRaisesRegex(publish.ReleaseError, 'refusing to overwrite existing registry tag'):
                     publish.publish(args, PINS)
@@ -96,7 +97,56 @@ class RegistryGuardTests(unittest.TestCase):
                     return None
 
                 responses = [registry_error(404, ('MANIFEST_UNKNOWN',)), ManifestResponse()]
-                with patch('publish.open_request', side_effect=responses), patch('publish.docker', side_effect=docker_result):
+                with (patch('publish.package_binary'), patch('publish.open_request', side_effect=responses),
+                      patch('publish.docker', side_effect=docker_result)):
                     with self.assertRaisesRegex(publish.ReleaseError, 'resolved to .* expected'):
                         publish.publish(args, PINS)
                 self.assertFalse(notes.exists())
+
+
+class NativeAssetTests(unittest.TestCase):
+    def test_release_only_goes_public_after_both_assets_upload(self):
+        for upload_status in (201, 413):
+            with self.subTest(upload_status=upload_status), tempfile.TemporaryDirectory() as directory:
+                binary = Path(directory) / publish.BINARY_NAME
+                checksum = binary.with_suffix('.sha256')
+                files = {binary.name: b'ELF fixture', checksum.name: b'checksum fixture'}
+                for asset in (binary, checksum):
+                    asset.write_bytes(files[asset.name])
+                release = publish.ForgejoRelease.__new__(publish.ForgejoRelease)
+                release.url = 'https://forge.example/api/v1/repos/owner/repo'
+                release.tag, release.commit, release.token = TAG, 'commit', 'fixture'
+                uploaded = {}
+                published = False
+
+                def serve(request, **_):
+                    nonlocal published
+                    endpoint = request.full_url.removeprefix(release.url)
+                    if endpoint == '/releases':
+                        self.assertTrue(json.loads(request.data)['draft'])
+                        response = io.BytesIO(b'{"id": 42}')
+                        response.status = 201
+                    elif endpoint.startswith('/releases/42/assets?name='):
+                        name = endpoint.split('=', 1)[1]
+                        uploaded[name] = request.data.read()
+                        self.assertEqual(int(request.get_header('Content-length')), len(uploaded[name]))
+                        response = io.BytesIO()
+                        response.status = upload_status if name == checksum.name else 201
+                    else:
+                        self.assertEqual(endpoint, '/releases/42')
+                        self.assertEqual(request.get_method(), 'PATCH')
+                        self.assertEqual(json.loads(request.data), {'draft': False})
+                        self.assertEqual(uploaded, files)
+                        published = True
+                        response = io.BytesIO()
+                        response.status = 200
+                    return response
+
+                with patch('publish.open_request', side_effect=serve):
+                    if upload_status == 201:
+                        release.create('notes', (binary, checksum))
+                        self.assertTrue(published)
+                    else:
+                        with self.assertRaisesRegex(publish.ReleaseError, 'uploading .* returned HTTP 413'):
+                            release.create('notes', (binary, checksum))
+                        self.assertFalse(published)

@@ -43,7 +43,7 @@ jobs:
           image_id=$(docker image inspect --format '{{.Id}}' caddy-dns:release-ci)
           just smoke "$image_id"
           printf 'image_id=%s\n' "$image_id" >> "$FORGEJO_OUTPUT"
-      - name: Publish and verify the digest
+      - name: Publish the verified image and native executable
         env:
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}

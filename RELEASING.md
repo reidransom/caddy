@@ -27,15 +27,17 @@ ACME issuance, or token permissions.
   ref-scoped. Untrusted contributors must use forks.
 - Provide PR and release Linux/amd64 runners with
   Git, Node, Just, Python, and Docker Buildx. The release runner needs Forgejo
-  Runner v7+. Run PRs in disposable, credential-free environments with their
-  own daemons; never share a daemon with the release runner.
-  Use a single release runner with one job slot.
+  Runner v7+ and `readelf` from binutils. Run PRs in disposable,
+  credential-free environments with their own daemons; never share a
+  daemon with the release runner. Use a single release runner with one job slot.
 - Confirm the release runner can pull from Docker Hub and push to
   `registry.example.invalid/caddy-dns`. Keep reads of that namespace public and give
   only release CI write access. Configure immutable tags if the registry
   supports them. Otherwise ensure the serialized release runner is the only
   writer to this namespace. Set `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`
   in the repo's Actions secrets.
+- Enable Forgejo release attachments. Allow uploads of the native executable
+  and checksum, including through the reverse proxy.
 
 ## Dependency proposals
 
@@ -58,10 +60,14 @@ without writing anything, run `python3 scripts/update.py`.
    commit, for example `v2.11.2-r1`. The `v` version must match `xcaddy build`
    in `Dockerfile`. Start the revision at `r1` for each Caddy version; advance it
    for plugin or packaging changes on that version. Never reuse a published tag.
-2. The tag job builds once, smokes that image, pushes it, and checks the digest
-   pulled back from the registry against the tested image. Use the canonical
-   `registry.example.invalid/caddy-dns@sha256:…` from the release notes, not the tag, in
-   downstream configuration. No `latest` tag is published.
-3. Roll back downstream by restoring the previous digest. Do not retag an
-   existing release. If a run pushed a tag but failed to record the release,
-   investigate before releasing again; the existing tag will not be replaced.
+2. The tag job builds once, smokes the image, and extracts the statically
+   linked Linux/amd64 executable from it with a SHA-256 checksum. It pushes
+   the image, checks the pulled registry digest against the tested image, and
+   publishes the Forgejo release only after attaching both native files.
+   Use the canonical `registry.example.invalid/caddy-dns@sha256:…` from the release
+   notes in container configuration. No `latest` tag is published.
+3. Roll back by restoring the previous digest or reinstalling the previous
+   release's executable after verifying its checksum. Do not retag an
+   existing release. If asset upload fails, the Forgejo release stays a draft
+   and the image tag cannot be replaced. Recover the executable from the
+   verified digest in the job log before completing the draft.
