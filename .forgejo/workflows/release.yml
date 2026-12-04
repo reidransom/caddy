@@ -1,0 +1,53 @@
+name: Release Caddy DNS
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: forgejo.ref_type == 'tag'
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      # Forgejo v15 ignores permissions:. Use its repository-scoped push token
+      # for release notes and enforce main/tag protection in repository settings.
+      - uses: https://data.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release tag and reviewed source
+        run: |
+          python3 scripts/publish.py check --tag "$FORGEJO_REF_NAME" --repo registry.example.invalid/caddy-dns
+          commit=$(git rev-parse --verify HEAD)
+          if [[ "$FORGEJO_REF" != "refs/tags/$FORGEJO_REF_NAME" ]] ||
+             [[ "$(git rev-parse --verify "${FORGEJO_REF}^{commit}")" != "$commit" ]] ||
+             [[ "$(git rev-parse --verify "${FORGEJO_SHA}^{commit}")" != "$commit" ]] ||
+             ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo 'The release tag must point to the checked-out event commit on reviewed main.' >&2
+            exit 1
+          fi
+      - name: Build and smoke-test the image by ID
+        id: smoke
+        run: |
+          just build caddy-dns:release-ci
+          image_id=$(docker image inspect --format '{{.Id}}' caddy-dns:release-ci)
+          just smoke "$image_id"
+          printf 'image_id=%s\n' "$image_id" >> "$FORGEJO_OUTPUT"
+      - name: Publish and verify the digest
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          TESTED_IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
+        run: |
+          python3 scripts/publish.py publish --tag "$FORGEJO_REF_NAME" \
+            --image-id "$TESTED_IMAGE_ID" --repo registry.example.invalid/caddy-dns

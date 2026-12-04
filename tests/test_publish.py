@@ -1,0 +1,102 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import publish
+from pins import Pins
+
+PINS = Pins('v2.11.2', 'sha256:' + '1' * 64, 'sha256:' + '2' * 64, 'v0.0.1', 'v0.2.4')
+TAG = 'v2.11.2-r1'
+REPO = 'localhost:5000/caddy-dns'
+IMAGE = 'sha256:' + 'a' * 64
+DIGEST = 'sha256:' + 'b' * 64
+
+
+class ManifestResponse(io.BytesIO):
+    def __init__(self, status=200, digest=DIGEST):
+        super().__init__()
+        self.status = status
+        self.headers = {'Docker-Content-Digest': digest}
+
+
+def registry_error(status, codes=()):
+    body = {'errors': [{'code': code} for code in codes]}
+    return HTTPError(f'http://{REPO}/v2/manifests/{TAG}', status, '', {}, io.BytesIO(json.dumps(body).encode()))
+
+
+class ReleaseTagTests(unittest.TestCase):
+    def test_noncanonical_or_nonpositive_tags_are_rejected(self):
+        for tag in ('latest', '2.11.2-r1', 'v2.11.2', 'v2.11.2-rc.1-r1', 'v02.11.2-r1', 'v2.11.2-r0',
+                    'v2.11.2-r01', 'v2.11.2-r-1', 'v2.11.2-r１', 'v2.11.2-r1\n', 'v2.11.2-r' + '1' * 120):
+            with self.subTest(tag=tag), self.assertRaisesRegex(publish.ReleaseError, 'positive revision'):
+                publish.validate_tag(tag, PINS)
+
+    def test_well_formed_tag_must_match_pin(self):
+        with self.assertRaisesRegex(publish.ReleaseError, 'does not match Caddy pin'):
+            publish.validate_tag('v2.11.1-r2', PINS)
+
+    def test_http_fixture_mode_cannot_target_production(self):
+        with self.assertRaisesRegex(publish.ReleaseError, 'loopback registry'):
+            publish.validate_registry(publish.PRODUCTION_REPO, local_http=True)
+
+    def test_mutable_local_image_tag_is_not_accepted_for_publication(self):
+        args = SimpleNamespace(image_id='caddy-dns:latest')
+        with self.assertRaisesRegex(publish.ReleaseError, 'immutable SHA-256 image ID'):
+            publish.publish(args, PINS)
+
+
+class RegistryGuardTests(unittest.TestCase):
+    def test_anonymous_404_with_registry_missing_code_allows_new_tag(self):
+        for code in ('MANIFEST_UNKNOWN', 'NAME_UNKNOWN'):
+            with self.subTest(code=code), patch('publish.open_request', side_effect=registry_error(404, (code,))):
+                publish.require_absent(REPO, TAG, local_http=True)
+
+    def test_only_recognized_absence_allows_a_push(self):
+        for status, codes in ((401, ('UNAUTHORIZED',)), (403, ('DENIED',)), (404, ()),
+                              (404, ('DENIED',)), (404, ('MANIFEST_UNKNOWN', 'DENIED')),
+                              (429, ('TOOMANYREQUESTS',)), (500, ('MANIFEST_UNKNOWN',))):
+            with self.subTest(status=status, codes=codes), patch('publish.open_request', side_effect=registry_error(status, codes)):
+                with self.assertRaisesRegex(publish.ReleaseError, 'cannot confirm .* is absent'):
+                    publish.require_absent(REPO, TAG, local_http=True)
+        with patch('publish.open_request', side_effect=HTTPError('', 404, '', {}, io.BytesIO(b'not a registry response'))):
+            with self.assertRaisesRegex(publish.ReleaseError, 'cannot confirm .* is absent'):
+                publish.require_absent(REPO, TAG, local_http=True)
+
+    def test_existing_tag_aborts_before_any_push(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / 'notes'
+            args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
+            with patch('publish.open_request', return_value=ManifestResponse()), patch('publish.docker') as docker:
+                docker.side_effect = lambda *args, **kwargs: f'{IMAGE} linux/amd64' if args[:2] == ('image', 'inspect') else None
+                with self.assertRaisesRegex(publish.ReleaseError, 'refusing to overwrite existing registry tag'):
+                    publish.publish(args, PINS)
+                self.assertFalse(any(call.args[0] == 'push' for call in docker.call_args_list))
+                self.assertFalse(notes.exists())
+
+    def test_invalid_digest_after_push_does_not_resolve_to_a_pull_ref(self):
+        for digest in ('', 'sha256:abcd', 'sha512:' + '0' * 64):
+            with self.subTest(digest=digest), patch('publish.open_request', return_value=ManifestResponse(digest=digest)):
+                with self.assertRaisesRegex(publish.ReleaseError, 'did not resolve .* to a SHA-256 digest'):
+                    publish.resolve_digest(REPO, TAG, local_http=True)
+
+    def test_different_pulled_id_or_platform_cannot_produce_release_notes(self):
+        for actual in (f'{DIGEST} linux/amd64', f'{IMAGE} linux/arm64'):
+            with self.subTest(actual=actual), tempfile.TemporaryDirectory() as directory:
+                notes = Path(directory) / 'notes'
+                args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
+
+                def docker_result(*command, **kwargs):
+                    if command[:2] == ('image', 'inspect'):
+                        return f'{IMAGE} linux/amd64' if command[-1] == IMAGE else actual
+                    return None
+
+                responses = [registry_error(404, ('MANIFEST_UNKNOWN',)), ManifestResponse()]
+                with patch('publish.open_request', side_effect=responses), patch('publish.docker', side_effect=docker_result):
+                    with self.assertRaisesRegex(publish.ReleaseError, 'resolved to .* expected'):
+                        publish.publish(args, PINS)
+                self.assertFalse(notes.exists())

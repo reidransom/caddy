@@ -1,0 +1,6 @@
+digitalocean.example.test {
+	tls {
+		dns digitalocean not-a-real-digitalocean-token
+	}
+	respond "DigitalOcean"
+}

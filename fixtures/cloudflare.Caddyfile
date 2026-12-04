@@ -1,0 +1,6 @@
+cloudflare.example.test {
+	tls {
+		dns cloudflare not-a-real-cloudflare-token
+	}
+	respond "Cloudflare"
+}

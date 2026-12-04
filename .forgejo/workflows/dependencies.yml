@@ -1,0 +1,26 @@
+name: Propose dependency updates
+
+on:
+  schedule:
+    - cron: '24 8 * * 1'
+
+concurrency:
+  group: dependency-proposals
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: ${{ vars.DEPENDENCY_BOT_FORK != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Open pull requests from the bot fork
+        env:
+          DEPENDENCY_BOT_FORK: ${{ vars.DEPENDENCY_BOT_FORK }}
+          DEPENDENCY_BOT_TOKEN: ${{ secrets.DEPENDENCY_BOT_TOKEN }}
+          DEPENDENCY_BASE_BRANCH: ${{ github.ref_name }}
+        run: python3 scripts/update.py --propose

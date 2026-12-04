@@ -1,0 +1,236 @@
+import argparse
+import base64
+import difflib
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cached_property
+from itertools import count
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+from pins import CADDY_RELEASE, DOCKERFILE, GO_VERSION, ROOT, load_pins
+
+CADDY_MODULE = "github.com/caddyserver/caddy/v2"
+MODULES = {name: f"github.com/caddy-dns/{name}" for name in ("digitalocean", "cloudflare")}
+IMAGE_MANIFESTS = (
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+)
+ACCEPT_MANIFESTS = ", ".join((*IMAGE_MANIFESTS,
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+))
+
+
+def fetch(url, *, authorization=None, accept="application/json", payload=None):
+    request = Request(url, headers={"Accept": accept})
+    if authorization:
+        request.add_unredirected_header("Authorization", authorization)
+    if payload is not None:
+        request.data = json.dumps(payload).encode()
+        request.add_header("Content-Type", "application/json")
+    with urlopen(request, timeout=20) as response:
+        return response.read()
+
+
+def linux_amd64(platform):
+    return platform.get("os") == "linux" and platform.get("architecture") == "amd64"
+
+
+@dataclass(frozen=True)
+class Upstream:
+    proxy: str = "https://proxy.golang.org"
+    registry: str = "https://registry-1.docker.io/v2/library/caddy"
+    auth: str = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/caddy:pull"
+
+    def module_info(self, module, ref="@latest"):
+        return json.loads(fetch(f"{self.proxy}/{module}/{ref}"))
+
+    @cached_property
+    def registry_auth(self):
+        return "Bearer " + json.loads(fetch(self.auth))["token"]
+
+    def image_digest(self, tag):
+        authorization = self.registry_auth
+        try:
+            raw = fetch(f"{self.registry}/manifests/{tag}", authorization=authorization, accept=ACCEPT_MANIFESTS)
+        except HTTPError as error:
+            if error.code == 404:
+                error.close()
+                return None
+            raise
+        manifest = json.loads(raw)
+        if "manifests" in manifest:
+            if not any(item.get("mediaType") in IMAGE_MANIFESTS and linux_amd64(item.get("platform", {}))
+                       for item in manifest["manifests"]):
+                return None
+        else:
+            config = manifest["config"]["digest"]
+            if not linux_amd64(json.loads(fetch(f"{self.registry}/blobs/{config}", authorization=authorization))):
+                return None
+        # Keep the tag's index digest when it contains an amd64 image, as in the original pins.
+        return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def version_key(version):
+    if not re.fullmatch(GO_VERSION, version):
+        raise ValueError(f"Unexpected Go module version: {version}")
+    core, separator, prerelease = version[1:].partition("+")[0].partition("-")
+    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part) for part in prerelease.split("."))
+    # Go pseudo-versions follow SemVer precedence, including their fixed-width timestamps.
+    return tuple(map(int, core.split("."))), not separator, identifiers
+
+
+def module_time(info):
+    return datetime.fromisoformat(info["Time"].replace("Z", "+00:00"))
+
+
+@dataclass(frozen=True)
+class Proposal:
+    kind: str
+    title: str
+    edits: tuple[tuple[str, str], ...]
+
+    @property
+    def branch(self):
+        target = "\n".join(new for _, new in self.edits)
+        return f"deps/{self.kind}-{hashlib.sha256(target.encode()).hexdigest()[:16]}"
+
+    def render(self, source):
+        for old, new in self.edits:
+            if old != new:
+                source = re.sub(rf"^([ \t]*){re.escape(old)}$", lambda match: match[1] + new,
+                                source, flags=re.MULTILINE)
+        return source
+
+
+def caddy_proposal(pins, upstream):
+    latest = upstream.module_info(CADDY_MODULE)["Version"]
+    versions = [pins.caddy]
+    if re.fullmatch(rf"v{CADDY_RELEASE}", latest) and version_key(latest) > version_key(pins.caddy):
+        versions.insert(0, latest)
+    for version in versions:
+        tag, old_tag = version[1:], pins.caddy[1:]
+        builder = upstream.image_digest(tag + "-builder")
+        runtime = upstream.image_digest(tag) if builder else None
+        if not runtime:
+            print(f"Caddy {version}: no complete linux/amd64 builder/runtime pair", file=sys.stderr)
+            continue
+        if (version, builder, runtime) == (pins.caddy, pins.builder_digest, pins.runtime_digest):
+            return None
+        title = f"Bump Caddy to {version}" if version != pins.caddy else f"Refresh Caddy {version} image digests"
+        return Proposal("caddy", title, (
+            (f"FROM caddy:{old_tag}-builder@{pins.builder_digest} AS builder", f"FROM caddy:{tag}-builder@{builder} AS builder"),
+            (f"RUN xcaddy build {pins.caddy} \\", f"RUN xcaddy build {version} \\"),
+            (f"FROM caddy:{old_tag}@{pins.runtime_digest}", f"FROM caddy:{tag}@{runtime}"),
+        ))
+    return None
+
+
+def plan(pins, upstream):
+    caddy = caddy_proposal(pins, upstream)
+    if caddy:
+        yield caddy
+    for name, module in MODULES.items():
+        old = getattr(pins, name)
+        latest = upstream.module_info(module)
+        new = latest["Version"]
+        if version_key(new) <= version_key(old):
+            continue
+        if module_time(latest) < module_time(upstream.module_info(module, f"@v/{old}.info")):
+            continue
+        suffix = " \\" if name == "digitalocean" else ""
+        yield Proposal(name, f"Bump {name} to {new}", (
+            (f"--with {module}@{old}{suffix}", f"--with {module}@{new}{suffix}"),
+        ))
+
+
+def git(*args, env=None, capture=False):
+    return subprocess.run(["git", *args], cwd=ROOT, env=env, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def propose(source, proposals):
+    server = os.environ["GITHUB_SERVER_URL"].rstrip("/")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    branch = os.environ["DEPENDENCY_BASE_BRANCH"]
+    fork = os.environ["DEPENDENCY_BOT_FORK"]
+    token = os.environ["DEPENDENCY_BOT_TOKEN"]
+    if not token or fork.lower() == repository.lower():
+        raise ValueError("Configure a bot fork distinct from the parent and a bot PAT")
+
+    def api(path, payload=None):
+        return json.loads(fetch(f"{server}/api/v1/repos/{path}", authorization=f"token {token}", payload=payload))
+
+    fork_info = api(fork)
+    if not fork_info["fork"] or fork_info["parent"]["full_name"].lower() != repository.lower():
+        raise ValueError("DEPENDENCY_BOT_FORK must be a direct fork of the parent")
+    owner = fork_info["owner"]["login"]
+    fork_url = f"{server}/{fork_info['full_name']}.git"
+    basic = base64.b64encode(f"{owner}:{token}".encode()).decode()
+    git_env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="2",
+                   GIT_CONFIG_KEY_0=f"http.{fork_url}.extraHeader", GIT_CONFIG_VALUE_0=f"Authorization: Basic {basic}",
+                   GIT_CONFIG_KEY_1="http.followRedirects", GIT_CONFIG_VALUE_1="false")
+
+    seen, opened = set(), set()
+    for page in count(1):
+        query = urlencode(dict(state="all", poster=owner, page=page, limit=50))
+        pull_requests = api(f"{repository}/pulls?{query}")
+        if not pull_requests:
+            break
+        for pr in pull_requests:
+            if pr["base"]["ref"] == branch and pr["head"]["repo_id"] == fork_info["id"]:
+                ref = pr["head"]["ref"]
+                seen.add(ref)
+                if pr["state"] == "open":
+                    opened.add(ref)
+
+    base = git("rev-parse", "HEAD", capture=True).strip()
+    for proposal in proposals:
+        head = proposal.branch
+        if head in seen or any(ref.startswith(f"deps/{proposal.kind}-") for ref in opened):
+            print(f"{proposal.title}: already proposed or awaiting review")
+            continue
+        ref = f"refs/heads/{head}"
+        if not git("ls-remote", "--refs", fork_url, ref, env=git_env, capture=True):
+            git("switch", "--detach", base)
+            DOCKERFILE.write_text(proposal.render(source))
+            email = f"{owner}@noreply.{urlsplit(server).hostname}"
+            git("-c", f"user.name={owner}", "-c", f"user.email={email}",
+                "commit", "--only", "-m", proposal.title, "--", DOCKERFILE.name)
+            git("push", "--no-follow-tags", fork_url, f"HEAD:{ref}", env=git_env)
+        pr = api(f"{repository}/pulls", dict(
+            base=branch, head=f"{owner}:{head}", title=proposal.title,
+            body="Scheduled dependency proposal. Review the Dockerfile pins and require the normal build and smoke checks before merging.",
+        ))
+        print(f"Opened {pr['html_url']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Show Dockerfile updates without writing anything by default.")
+    parser.add_argument("--propose", action="store_true", help="Open pull requests from the configured bot fork (CI only).")
+    args = parser.parse_args()
+    source = DOCKERFILE.read_text()
+    proposals = list(plan(load_pins(), Upstream()))
+    if not proposals:
+        print("No dependency proposals.")
+        return
+    if args.propose:
+        propose(source, proposals)
+    else:
+        for proposal in proposals:
+            print(proposal.title)
+            sys.stdout.writelines(difflib.unified_diff(source.splitlines(keepends=True),
+                                                      proposal.render(source).splitlines(keepends=True),
+                                                      "a/Dockerfile", "b/Dockerfile"))
+
+
+if __name__ == "__main__":
+    main()
