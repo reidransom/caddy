@@ -26,8 +26,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check release tag and reviewed source
+        env:
+          GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
         run: |
-          python3 scripts/publish.py check --tag "$FORGEJO_REF_NAME" --repo registry.example.invalid/caddy-dns
+          python3 scripts/publish.py check --tag "$FORGEJO_REF_NAME" --repo "$GHCR_REPOSITORY"
           commit=$(git rev-parse --verify HEAD)
           if [[ "$FORGEJO_REF" != "refs/tags/$FORGEJO_REF_NAME" ]] ||
              [[ "$(git rev-parse --verify "${FORGEJO_REF}^{commit}")" != "$commit" ]] ||
@@ -43,11 +45,24 @@ jobs:
           image_id=$(docker image inspect --format '{{.Id}}' caddy-dns:release-ci)
           just smoke "$image_id"
           printf 'image_id=%s\n' "$image_id" >> "$FORGEJO_OUTPUT"
-      - name: Publish the verified image and native executable
+      - name: Publish the verified image to GHCR and attach native builds
         env:
-          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
-          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
+          REGISTRY_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.GHCR_TOKEN }}
           TESTED_IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
         run: |
           python3 scripts/publish.py publish --tag "$FORGEJO_REF_NAME" \
-            --image-id "$TESTED_IMAGE_ID" --repo registry.example.invalid/caddy-dns
+            --image-id "$TESTED_IMAGE_ID" --repo "$GHCR_REPOSITORY"
+      - name: Mirror the tested image to the internal registry if configured
+        env:
+          INTERNAL_REGISTRY_REPO: ${{ secrets.INTERNAL_REGISTRY_REPO }}
+          REGISTRY_USERNAME: ${{ secrets.INTERNAL_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.INTERNAL_REGISTRY_PASSWORD }}
+          TESTED_IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
+        run: |
+          if [[ -z "$INTERNAL_REGISTRY_REPO" && -z "$REGISTRY_USERNAME" && -z "$REGISTRY_PASSWORD" ]]; then
+            exit 0
+          fi
+          python3 scripts/publish.py mirror --tag "$FORGEJO_REF_NAME" \
+            --image-id "$TESTED_IMAGE_ID" --repo "$INTERNAL_REGISTRY_REPO"

@@ -13,6 +13,7 @@ from pins import Pins
 PINS = Pins('v2.11.2', 'sha256:' + '1' * 64, 'sha256:' + '2' * 64, 'v0.0.1', 'v0.2.4')
 TAG = 'v2.11.2-r1'
 REPO = 'localhost:5000/caddy-dns'
+GHCR_REPO = 'ghcr.io/example/caddy-dns'
 IMAGE = 'sha256:' + 'a' * 64
 DIGEST = 'sha256:' + 'b' * 64
 
@@ -42,7 +43,15 @@ class ReleaseTagTests(unittest.TestCase):
 
     def test_http_fixture_mode_cannot_target_production(self):
         with self.assertRaisesRegex(publish.ReleaseError, 'loopback registry'):
-            publish.validate_registry(publish.PRODUCTION_REPO, local_http=True)
+            publish.validate_registry(GHCR_REPO, local_http=True)
+
+    def test_public_path_refuses_internal_registry_and_vice_versa(self):
+        internal = 'internal.example.test/team/caddy-dns'
+        with self.assertRaisesRegex(publish.ReleaseError, 'GHCR_REPOSITORY'):
+            publish.validate_registry(internal, local_http=False)
+        with self.assertRaisesRegex(publish.ReleaseError, 'INTERNAL_REGISTRY_REPO'):
+            publish.validate_registry(GHCR_REPO, local_http=False, internal=True)
+        publish.validate_registry(internal, local_http=False, internal=True)
 
     def test_mutable_local_image_tag_is_not_accepted_for_publication(self):
         args = SimpleNamespace(image_id='caddy-dns:latest')
@@ -55,6 +64,18 @@ class RegistryGuardTests(unittest.TestCase):
         for code in ('MANIFEST_UNKNOWN', 'NAME_UNKNOWN'):
             with self.subTest(code=code), patch('publish.open_request', side_effect=registry_error(404, (code,))):
                 publish.require_absent(REPO, TAG, local_http=True)
+
+    def test_ghcr_checks_tag_absence_with_a_scoped_bearer_token(self):
+        replies = [io.BytesIO(b'{"token": "scoped-test-token"}'), registry_error(404, ('MANIFEST_UNKNOWN',))]
+        with patch('publish.open_request', side_effect=replies) as request:
+            authorization = publish.registry_authorization(GHCR_REPO, 'operator', 'test-password')
+            publish.require_absent(GHCR_REPO, TAG, local_http=False, authorization=authorization)
+        token_request, manifest_request = (call.args[0] for call in request.call_args_list)
+        self.assertEqual(token_request.full_url,
+                         'https://ghcr.io/token?service=ghcr.io&scope=repository%3Aexample%2Fcaddy-dns%3Apull%2Cpush')
+        self.assertTrue(token_request.get_header('Authorization').startswith('Basic '))
+        self.assertEqual(manifest_request.get_header('Authorization'), 'Bearer scoped-test-token')
+        self.assertEqual(manifest_request.full_url, f'https://ghcr.io/v2/example/caddy-dns/manifests/{TAG}')
 
     def test_only_recognized_absence_allows_a_push(self):
         for status, codes in ((401, ('UNAUTHORIZED',)), (403, ('DENIED',)), (404, ()),

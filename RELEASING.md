@@ -32,12 +32,19 @@ ACME issuance, or token permissions.
   Runner v7+ and `readelf` from binutils. Run PRs in disposable,
   credential-free environments with their own daemons; never share a
   daemon with the release runner. Use a single release runner with one job slot.
-- Confirm the release runner can pull from Docker Hub and push to
-  `registry.example.invalid/caddy-dns`. Keep reads of that namespace public and give
-  only release CI write access. Configure immutable tags if the registry
-  supports them. Otherwise ensure the serialized release runner is the only
-  writer to this namespace. Set `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`
-  in the repo's Actions secrets.
+- Set the Forgejo Actions variable `GHCR_REPOSITORY` to
+  `ghcr.io/<github-owner>/caddy-dns`. Set `GHCR_USERNAME` and `GHCR_TOKEN`
+  in Actions secrets. Use a GitHub personal access token (classic) with
+  `write:packages` and an account allowed to publish to that namespace.
+  After the first push, link the package to the GitHub mirror and set the
+  package visibility to **Public** in GitHub. Check that the digest pulls
+  without signing in; the visibility of the repo does not set package visibility.
+- To also push internally, set `INTERNAL_REGISTRY_REPO`,
+  `INTERNAL_REGISTRY_USERNAME`, and `INTERNAL_REGISTRY_PASSWORD` in Forgejo
+  Actions secrets. The repo value is `<registry-host>/<image-path>` with no
+  scheme or tag. Leave all three unset to skip the internal push. Use a
+  registry with HTTPS and give only the release job write access to each
+  destination, or enforce immutable tags at the registry.
 - Enable Forgejo release attachments. Allow uploads of the native executable
   and checksum, including through the reverse proxy.
 
@@ -64,12 +71,17 @@ without writing anything, run `python3 scripts/update.py`.
    for plugin or packaging changes on that version. Never reuse a published tag.
 2. The tag job builds one multi-platform image, smokes both variants, and
    extracts each static executable with a SHA-256 checksum. It pushes the
-   image, verifies the pulled registry digest against the tested image, and
-   publishes the Forgejo release only after attaching both native builds and checksums.
-   Use the canonical `registry.example.invalid/caddy-dns@sha256:…` from the release
-   notes in container configuration. No `latest` tag is published.
+   image to GHCR, verifies the pulled digest against the tested image, and
+   publishes the Forgejo release only after attaching both native builds and
+   checksums. Use the canonical `ghcr.io/<owner>/caddy-dns@sha256:…` in
+   container configuration. The optional internal push uses the same tested
+   image, and its address is not included in release notes. No `latest` tag
+   is published.
 3. Roll back by restoring the previous digest or reinstalling the previous
    release's executable after verifying its checksum. Do not retag an
    existing release. If asset upload fails, the Forgejo release stays a draft
    and the image tag cannot be replaced. Recover the executable from the
    verified digest in the job log before completing the draft.
+   If only the internal push fails, the GHCR image and Forgejo release are
+   already published. Recover from the verified GHCR digest rather than
+   rerunning public publication.

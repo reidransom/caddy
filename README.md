@@ -4,7 +4,7 @@ A Linux/amd64 and Linux/arm64 Caddy image with the DigitalOcean and Cloudflare D
 
 ## Use a release
 
-Copy the digest-pinned `registry.example.invalid/caddy-dns@sha256:…` reference from the Forgejo release notes. Use that reference in your container configuration so releases and rollbacks are explicit. Supply DNS credentials at runtime; none are included in the image.
+On the GitHub mirror, open the linked **Packages** entry and copy the digest-pinned `ghcr.io/<owner>/caddy-dns@sha256:…` reference. Pin that digest in your container configuration so rollbacks are explicit. Supply DNS credentials at runtime; none are included in the image.
 
 ### Install without Docker
 
