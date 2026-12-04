@@ -10,11 +10,10 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from pins import CADDY_RELEASE, DIGEST, load_pins
+from pins import CADDY_RELEASE, DIGEST, PLATFORMS, load_pins
 
 PRODUCTION_REPO = "registry.example.invalid/caddy-dns"
-PLATFORM = "linux/amd64"
-BINARY_NAME = "caddy-linux-amd64"
+ELF_MACHINE = {"linux/amd64": "Advanced Micro Devices X86-64", "linux/arm64": "AArch64"}
 MANIFEST_TYPES = ", ".join((
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -104,15 +103,19 @@ def docker(*args, config=None, capture=False, stdin=None):
 
 
 def require_image(ref, image_id, config=None):
-    actual = docker("image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", ref,
-                    capture=True, config=config).strip()
-    if actual != f"{image_id} {PLATFORM}":
-        raise ReleaseError(f"{ref} resolved to {actual!r}; expected {image_id} {PLATFORM}")
+    actual = docker("image", "inspect", "--format", "{{.Id}}", ref, capture=True, config=config).strip()
+    if actual != image_id:
+        raise ReleaseError(f"{ref} resolved to {actual!r}; expected {image_id}")
+    for platform in PLATFORMS:
+        actual = docker("image", "inspect", "--platform", platform, "--format", "{{.Os}}/{{.Architecture}}",
+                        ref, capture=True, config=config).strip()
+        if actual != platform:
+            raise ReleaseError(f"{ref} resolved to {actual!r}; expected {platform}")
 
 
-def package_binary(image_id, directory):
-    binary = directory / BINARY_NAME
-    container = docker("create", "--pull=never", "--platform", PLATFORM, image_id, capture=True).strip()
+def package_binary(image_id, directory, platform):
+    binary = directory / f"caddy-{platform.replace('/', '-')}"
+    container = docker("create", "--pull=never", "--platform", platform, image_id, capture=True).strip()
     try:
         docker("cp", "--follow-link", f"{container}:/usr/bin/caddy", str(binary))
     finally:
@@ -122,8 +125,8 @@ def package_binary(image_id, directory):
         ["readelf", "--wide", "--file-header", "--program-headers", "--dynamic", binary],
         env={**os.environ, "LC_ALL": "C"}, text=True,
     )
-    if not re.search(r"^\s*Machine:\s+Advanced Micro Devices X86-64$", elf, re.MULTILINE):
-        raise ReleaseError(f"{binary.name} is not an amd64 executable")
+    if not re.search(rf"^\s*Machine:\s+{ELF_MACHINE[platform]}$", elf, re.MULTILINE):
+        raise ReleaseError(f"{binary.name} is not a {platform} executable")
     if re.search(r"^\s*INTERP\b|\(NEEDED\)", elf, re.MULTILINE):
         raise ReleaseError(f"{binary.name} requires a dynamic loader or shared libraries")
 
@@ -196,11 +199,10 @@ class ForgejoRelease:
 
 
 def release_notes(ref, pins):
-    return (f"Pull the verified `{PLATFORM}` image:\n\n"
+    return (f"Pull the verified image ({', '.join(PLATFORMS)}):\n\n"
             f"```sh\ndocker pull {ref}\n```\n\n"
-            f"For a native install, download `{BINARY_NAME}` and `{BINARY_NAME}.sha256` from the assets.\n\n"
-            f"```sh\nsha256sum --check {BINARY_NAME}.sha256 && "
-            f"install -Dm755 {BINARY_NAME} \"$HOME/.local/bin/caddy\"\n```\n\n"
+            "For a native install, download `caddy-linux-amd64` or `caddy-linux-arm64` and its "
+            "matching `.sha256` file. Run `sha256sum --check` on the checksum file before installing.\n\n"
             f"- Caddy: `{pins.caddy}`\n"
             f"- `dns.providers.digitalocean`: `{pins.digitalocean}`\n"
             f"- `dns.providers.cloudflare`: `{pins.cloudflare}`\n")
@@ -223,7 +225,7 @@ def publish(args, pins, username="", password=""):
     require_image(args.image_id, args.image_id)
     tagged = f"{args.repo}:{args.tag}"
     with TemporaryDirectory(dir=args.notes_file.parent if args.local_http else None) as config:
-        assets = package_binary(args.image_id, Path(config))
+        assets = [asset for platform in PLATFORMS for asset in package_binary(args.image_id, Path(config), platform)]
         if release is not None:
             host = args.repo.split("/", 1)[0]
             # Prevent the CLI from detecting a host-level credential helper.
@@ -237,7 +239,8 @@ def publish(args, pins, username="", password=""):
         docker("push", tagged, config=config)
         digest = resolve_digest(args.repo, args.tag, args.local_http)
         canonical = f"{args.repo}@{digest}"
-        docker("pull", "--platform", PLATFORM, canonical, config=config)
+        for platform in PLATFORMS:
+            docker("pull", "--platform", platform, canonical, config=config)
         require_image(canonical, args.image_id, config=config)
 
         notes = release_notes(canonical, pins)

@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from pins import CADDY_RELEASE, DOCKERFILE, GO_VERSION, ROOT, load_pins
+from pins import CADDY_RELEASE, DOCKERFILE, GO_VERSION, PLATFORMS, ROOT, load_pins
 
 CADDY_MODULE = "github.com/caddyserver/caddy/v2"
 MODULES = {name: f"github.com/caddy-dns/{name}" for name in ("digitalocean", "cloudflare")}
@@ -38,10 +38,6 @@ def fetch(url, *, authorization=None, accept="application/json", payload=None):
         request.add_header("Content-Type", "application/json")
     with urlopen(request, timeout=20) as response:
         return response.read()
-
-
-def linux_amd64(platform):
-    return platform.get("os") == "linux" and platform.get("architecture") == "amd64"
 
 
 @dataclass(frozen=True)
@@ -67,15 +63,14 @@ class Upstream:
                 return None
             raise
         manifest = json.loads(raw)
-        if "manifests" in manifest:
-            if not any(item.get("mediaType") in IMAGE_MANIFESTS and linux_amd64(item.get("platform", {}))
-                       for item in manifest["manifests"]):
-                return None
-        else:
-            config = manifest["config"]["digest"]
-            if not linux_amd64(json.loads(fetch(f"{self.registry}/blobs/{config}", authorization=authorization))):
-                return None
-        # Keep the tag's index digest when it contains an amd64 image, as in the original pins.
+        platforms = {
+            f"{platform.get('os')}/{platform.get('architecture')}"
+            for item in manifest.get("manifests", [])
+            if item.get("mediaType") in IMAGE_MANIFESTS
+            for platform in [item.get("platform", {})]
+        }
+        if not platforms.issuperset(PLATFORMS):
+            return None
         return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
@@ -121,7 +116,7 @@ def caddy_proposal(pins, upstream):
         builder = upstream.image_digest(tag + "-builder")
         runtime = upstream.image_digest(tag) if builder else None
         if not runtime:
-            print(f"Caddy {version}: no complete linux/amd64 builder/runtime pair", file=sys.stderr)
+            print(f"Caddy {version}: no builder/runtime pair supporting {', '.join(PLATFORMS)}", file=sys.stderr)
             continue
         if (version, builder, runtime) == (pins.caddy, pins.builder_digest, pins.runtime_digest):
             return None

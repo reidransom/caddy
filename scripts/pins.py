@@ -7,6 +7,7 @@ DOCKERFILE = ROOT / "Dockerfile"
 DIGEST = r"sha256:[0-9a-f]{64}"
 CADDY_RELEASE = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 GO_VERSION = rf"v{CADDY_RELEASE}(?:-[0-9A-Za-z.-]+)?(?:\+incompatible)?"
+PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
 @dataclass(frozen=True)

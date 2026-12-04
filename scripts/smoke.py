@@ -3,20 +3,21 @@ import json
 import subprocess
 import sys
 
-from pins import ROOT, load_pins
+from pins import PLATFORMS, ROOT, load_pins
 
 
-def smoke(image):
+def smoke(image, platform):
     pins = load_pins()
-    platform = subprocess.check_output(
-        ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image], text=True
+    actual = subprocess.check_output(
+        ["docker", "image", "inspect", "--platform", platform, "--format", "{{.Os}}/{{.Architecture}}", image],
+        text=True,
     ).strip()
-    if platform != "linux/amd64":
-        raise ValueError(f"{image}: expected linux/amd64, got {platform}")
+    if actual != platform:
+        raise ValueError(f"{image}: expected {platform}, got {actual}")
 
     def caddy(*args, stdin=None, capture=False, check=True):
         command = [
-            "docker", "run", "--rm", "--pull=never", "--platform=linux/amd64", "--network=none",
+            "docker", "run", "--rm", "--pull=never", "--platform", platform, "--network=none",
             "--entrypoint=/usr/bin/caddy",
         ]
         if stdin is not None:
@@ -61,7 +62,8 @@ def main():
     parser.add_argument("image")
     args = parser.parse_args()
     try:
-        smoke(args.image)
+        for platform in PLATFORMS:
+            smoke(args.image, platform)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))
 

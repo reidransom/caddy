@@ -1,11 +1,12 @@
 # Caddy DNS releases
 
 The image keeps upstream Caddy's startup and filesystem defaults. It adds the
-DigitalOcean and Cloudflare DNS modules. Only Linux/amd64 is published.
+DigitalOcean and Cloudflare DNS modules. Releases support Linux/amd64 and Linux/arm64.
 
 ## Verify locally
 
-Requires Docker with Buildx, Just, and Python 3.10 or newer.
+Requires Docker 28+ with Buildx, the containerd image store, and support for
+running both amd64 and arm64 containers, plus Just and Python 3.10 or newer.
 
 ```sh
 just test
@@ -26,7 +27,8 @@ ACME issuance, or token permissions.
   Reserve same-repo writes for trusted users; Forgejo repo secrets are not
   ref-scoped. Untrusted contributors must use forks.
 - Provide PR and release Linux/amd64 runners with
-  Git, Node, Just, Python, and Docker Buildx. The release runner needs Forgejo
+  Git, Node, Just, Python, and the Docker setup above. On amd64, register
+  AArch64 emulation so both platform smoke checks can run. The release runner needs Forgejo
   Runner v7+ and `readelf` from binutils. Run PRs in disposable,
   credential-free environments with their own daemons; never share a
   daemon with the release runner. Use a single release runner with one job slot.
@@ -60,10 +62,10 @@ without writing anything, run `python3 scripts/update.py`.
    commit, for example `v2.11.2-r1`. The `v` version must match `xcaddy build`
    in `Dockerfile`. Start the revision at `r1` for each Caddy version; advance it
    for plugin or packaging changes on that version. Never reuse a published tag.
-2. The tag job builds once, smokes the image, and extracts the statically
-   linked Linux/amd64 executable from it with a SHA-256 checksum. It pushes
-   the image, checks the pulled registry digest against the tested image, and
-   publishes the Forgejo release only after attaching both native files.
+2. The tag job builds one multi-platform image, smokes both variants, and
+   extracts each static executable with a SHA-256 checksum. It pushes the
+   image, verifies the pulled registry digest against the tested image, and
+   publishes the Forgejo release only after attaching both native builds and checksums.
    Use the canonical `registry.example.invalid/caddy-dns@sha256:…` from the release
    notes in container configuration. No `latest` tag is published.
 3. Roll back by restoring the previous digest or reinstalling the previous

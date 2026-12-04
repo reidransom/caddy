@@ -73,7 +73,7 @@ class RegistryGuardTests(unittest.TestCase):
             args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
             with (patch('publish.package_binary'), patch('publish.open_request', return_value=ManifestResponse()),
                   patch('publish.docker') as docker):
-                docker.side_effect = lambda *args, **kwargs: f'{IMAGE} linux/amd64' if args[:2] == ('image', 'inspect') else None
+                docker.side_effect = lambda *args, **kwargs: args[3] if "--platform" in args else IMAGE
                 with self.assertRaisesRegex(publish.ReleaseError, 'refusing to overwrite existing registry tag'):
                     publish.publish(args, PINS)
                 self.assertFalse(any(call.args[0] == 'push' for call in docker.call_args_list))
@@ -86,15 +86,19 @@ class RegistryGuardTests(unittest.TestCase):
                     publish.resolve_digest(REPO, TAG, local_http=True)
 
     def test_different_pulled_id_or_platform_cannot_produce_release_notes(self):
-        for actual in (f'{DIGEST} linux/amd64', f'{IMAGE} linux/arm64'):
+        for actual in (DIGEST, "linux/amd64"):
             with self.subTest(actual=actual), tempfile.TemporaryDirectory() as directory:
                 notes = Path(directory) / 'notes'
                 args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
 
                 def docker_result(*command, **kwargs):
+                    if "--platform" in command:
+                        platform = command[3]
+                        if actual == "linux/amd64" and command[-1] != IMAGE and platform == "linux/arm64":
+                            return actual
+                        return platform
                     if command[:2] == ('image', 'inspect'):
-                        return f'{IMAGE} linux/amd64' if command[-1] == IMAGE else actual
-                    return None
+                        return DIGEST if actual == DIGEST and command[-1] != IMAGE else IMAGE
 
                 responses = [registry_error(404, ('MANIFEST_UNKNOWN',)), ManifestResponse()]
                 with (patch('publish.package_binary'), patch('publish.open_request', side_effect=responses),
@@ -108,7 +112,7 @@ class NativeAssetTests(unittest.TestCase):
     def test_release_only_goes_public_after_both_assets_upload(self):
         for upload_status in (201, 413):
             with self.subTest(upload_status=upload_status), tempfile.TemporaryDirectory() as directory:
-                binary = Path(directory) / publish.BINARY_NAME
+                binary = Path(directory) / 'caddy-linux-arm64'
                 checksum = binary.with_suffix('.sha256')
                 files = {binary.name: b'ELF fixture', checksum.name: b'checksum fixture'}
                 for asset in (binary, checksum):

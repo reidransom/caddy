@@ -1,6 +1,6 @@
 # Caddy DNS
 
-A Linux/amd64 Caddy image with the DigitalOcean and Cloudflare DNS modules for ACME DNS-01. It keeps upstream Caddy's startup and filesystem defaults. Caddy, the base images, and both modules are pinned in the [Dockerfile](Dockerfile).
+A Linux/amd64 and Linux/arm64 Caddy image with the DigitalOcean and Cloudflare DNS modules for ACME DNS-01. It keeps upstream Caddy's startup and filesystem defaults. Caddy, the base images, and both modules are pinned in the [Dockerfile](Dockerfile).
 
 ## Use a release
 
@@ -8,18 +8,18 @@ Copy the digest-pinned `registry.example.invalid/caddy-dns@sha256:…` reference
 
 ### Install without Docker
 
-On Linux/amd64, download `caddy-linux-amd64` and `caddy-linux-amd64.sha256` from the same Forgejo release. Verify the checksum and install to your user bin directory:
+On a Raspberry Pi 3, 4, or 5 running 64-bit Raspberry Pi OS, download `caddy-linux-arm64` and `caddy-linux-arm64.sha256` from the same Forgejo release. Use `caddy-linux-amd64` and its checksum on an x86-64 host. Verify the checksum before installing:
 
 ```sh
-sha256sum --check caddy-linux-amd64.sha256 &&
-  install -Dm755 caddy-linux-amd64 "$HOME/.local/bin/caddy"
+sha256sum --check caddy-linux-arm64.sha256 &&
+  install -Dm755 caddy-linux-arm64 "$HOME/.local/bin/caddy"
 ```
 
 Run `"$HOME/.local/bin/caddy" version` to check the install.
 
 ## Build and verify locally
 
-Requires Docker with Buildx, Just, and Python 3.10+.
+Requires Docker 28+ with Buildx, the containerd image store, and support for running both amd64 and arm64 containers, plus Just and Python 3.10+.
 
 ```sh
 just build

@@ -69,13 +69,13 @@ class DependencyProposalsTest(unittest.TestCase):
     def metadata(self, module, version, timestamp=CURRENT_COMMIT, *, ref="@latest"):
         self.server.routes[f"/go/{module}/{ref}"] = json.dumps({"Version": version, "Time": timestamp}).encode()
 
-    def manifest(self, tag, image_id, platform=("linux", "amd64")):
+    def manifest(self, tag, image_id, platforms=(("linux", "amd64"), ("linux", "arm64"))):
         manifests = [{
             "mediaType": "application/vnd.oci.image.manifest.v1+json",
             "digest": f"sha256:{image_id * 64}",
             "size": 456,
-            "platform": {"os": platform[0], "architecture": platform[1]},
-        }]
+            "platform": {"os": os, "architecture": arch},
+        } for os, arch in platforms]
         body = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
                            "manifests": manifests}).encode()
         self.server.routes[f"/caddy/manifests/{tag}"] = body
@@ -121,10 +121,10 @@ class DependencyProposalsTest(unittest.TestCase):
         self.metadata(MODULES["cloudflare"], "v0.2.5", NEWER_COMMIT)
         self.metadata(MODULES["cloudflare"], CLOUDFLARE, ref=f"@v/{CLOUDFLARE}.info")
 
-        for runtime_platform in (None, ("linux", "arm64"), ("windows", "amd64")):
+        for runtime_platform in (None, ("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64")):
             with self.subTest(runtime_platform=runtime_platform):
                 if runtime_platform:
-                    self.manifest("2.12.0", "d", runtime_platform)
+                    self.manifest("2.12.0", "d", (runtime_platform,))
                 proposal, = plan(self.pins, self.upstream)
                 self.assertEqual(self.proposed_pins(proposal), replace(self.pins, cloudflare="v0.2.5"))
 
