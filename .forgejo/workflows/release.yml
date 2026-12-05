@@ -65,13 +65,14 @@ jobs:
           TESTED_IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
         run: |
           python3 scripts/publish.py publish --tag "$FORGEJO_REF_NAME" \
-            --image-id "$TESTED_IMAGE_ID" --repo "$GHCR_REPOSITORY"
+            --image-id "$TESTED_IMAGE_ID" --repo "$GHCR_REPOSITORY" \
+            --export-assets-dir "$RUNNER_TEMP/release-assets"
       - name: Publish verified native builds to GitHub Releases
         env:
           GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
           PUBLIC_MIRROR_REPO: ${{ vars.PUBLIC_MIRROR_REPO }}
           PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
-        run: python3 scripts/github_release.py --tag "$FORGEJO_REF_NAME"
+        run: python3 scripts/github_release.py --tag "$FORGEJO_REF_NAME" --assets-dir "$RUNNER_TEMP/release-assets"
       - name: Mirror the tested image to the internal registry if configured
         if: ${{ !cancelled() && steps.public.outcome == 'success' }}
         env:

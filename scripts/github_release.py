@@ -89,7 +89,7 @@ def attachments(items):
     return by_name
 
 
-def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory):
+def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory, *, local_assets_dir=None):
     source_tag = api.request(f"/tags/{tag}")
     source_commit = (source_tag.get("commit") or {}).get("sha")
     if source_commit != commit or (tag_object != commit and source_tag.get("id") != tag_object):
@@ -115,7 +115,14 @@ def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory):
         if asset is None or asset.get("type") != "attachment":
             raise ReleaseError(f"Forgejo release has no attached {name}")
         path = directory / name
-        digests[name] = api.download(asset["browser_download_url"], destination=path)
+        if local_assets_dir is not None:
+            local_file = local_assets_dir / name
+            if not local_file.is_file():
+                raise ReleaseError(f"local assets directory is missing {name}")
+            with local_file.open("rb") as src, path.open("wb") as dst:
+                digests[name] = sha256(src, dst)
+        else:
+            digests[name] = api.download(asset["browser_download_url"], destination=path)
         if path.stat().st_size != asset["size"]:
             raise ReleaseError(f"Forgejo download size mismatch for {name}")
     for name in binaries:
@@ -237,6 +244,7 @@ def env(name):
 def main():
     parser = argparse.ArgumentParser(description="Publish or recover a GitHub release from verified Forgejo assets.")
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--assets-dir", type=Path, help="read verified assets from a local directory after checking Forgejo release metadata")
     args = parser.parse_args()
     try:
         pins = load_pins()
@@ -256,7 +264,8 @@ def main():
                      {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
         with TemporaryDirectory() as work:
             directory = Path(work)
-            notes, digests = from_forgejo(source, args.tag, commit, tag_object, ghcr_repo, pins, directory)
+            notes, digests = from_forgejo(source, args.tag, commit, tag_object, ghcr_repo, pins, directory,
+                                          local_assets_dir=args.assets_dir)
             url = publish_github(target, f"https://uploads.github.com/repos/{target_repo}", args.tag, commit,
                                  notes, directory, digests)
         print(url)

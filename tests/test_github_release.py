@@ -212,6 +212,16 @@ class ForgejoSourceTests(unittest.TestCase):
                         # Also verify dereferenced local tag ref (as left by actions/checkout) matches annotated Forgejo tag
                         notes2, assets2 = from_forgejo(api, TAG, COMMIT, COMMIT, GHCR, pins, Path(work))
                         self.assertEqual((notes2, assets2), (notes, assets))
+                        # Verify --assets-dir reads verified local bytes after checking Forgejo metadata
+                        local_dir = Path(work) / 'local-assets'
+                        local_dir.mkdir()
+                        for n, data in payloads.items():
+                            if n != 'private.txt':
+                                (local_dir / n).write_bytes(data)
+                        work2 = Path(work) / 'out2'
+                        work2.mkdir()
+                        notes3, assets3 = from_forgejo(api, TAG, COMMIT, COMMIT, GHCR, pins, work2, local_assets_dir=local_dir)
+                        self.assertEqual((notes3, assets3), (notes, assets))
                         with self.assertRaisesRegex(ReleaseError, 'does not match'):
                             from_forgejo(api, TAG, 'f' * 40, 'f' * 40, GHCR, pins, Path(work))
 

@@ -287,7 +287,12 @@ def publish(args, pins, username="", password=""):
         print(notes, end="", flush=True)
         if release is not None:
             notices = [ROOT / name for name in NOTICE_NAMES if (ROOT / name).is_file()]
-            release.create(notes, assets + notices)
+            all_assets = assets + notices
+            release.create(notes, all_assets)
+            if args.export_assets_dir is not None:
+                args.export_assets_dir.mkdir(parents=True, exist_ok=True)
+                for asset in all_assets:
+                    (args.export_assets_dir / asset.name).write_bytes(asset.read_bytes())
         else:
             for asset in assets:
                 asset.replace(args.notes_file.parent / asset.name)
@@ -307,6 +312,7 @@ def main():
     for command in (publish_parser, mirror_parser):
         command.add_argument("--image-id", required=True)
     publish_parser.add_argument("--notes-file", type=Path, help="write fixture notes and assets locally instead of to Forgejo")
+    publish_parser.add_argument("--export-assets-dir", type=Path, help="also copy verified release assets to a directory for downstream GitHub publication")
     args = parser.parse_args()
     try:
         pins = load_pins()
