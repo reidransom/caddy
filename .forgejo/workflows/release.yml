@@ -16,7 +16,12 @@ defaults:
 jobs:
   release:
     if: forgejo.ref_type == 'tag'
-    runs-on: docker
+    runs-on: ${{ vars.RELEASE_RUNNER || 'docker' }}
+    container:
+      image: ${{ vars.CI_IMAGE || 'caddy-ci-job:local' }}
+      options: --user 0
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
     timeout-minutes: 30
     steps:
       # Forgejo v15 ignores permissions:. Use its repository-scoped push token
@@ -38,6 +43,12 @@ jobs:
             echo 'The release tag must point to the checked-out event commit on reviewed main.' >&2
             exit 1
           fi
+      - name: Sync the validated release tag to GitHub
+        env:
+          GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
+          PUBLIC_MIRROR_REPO: ${{ vars.PUBLIC_MIRROR_REPO }}
+          PUBLIC_MIRROR_TOKEN: ${{ secrets.PUBLIC_MIRROR_TOKEN }}
+        run: bash scripts/mirror_source.sh "$FORGEJO_REF_NAME"
       - name: Build and smoke-test the image by ID
         id: smoke
         run: |
@@ -46,6 +57,7 @@ jobs:
           just smoke "$image_id"
           printf 'image_id=%s\n' "$image_id" >> "$FORGEJO_OUTPUT"
       - name: Publish the verified image to GHCR and attach native builds
+        id: public
         env:
           GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
           REGISTRY_USERNAME: ${{ secrets.GHCR_USERNAME }}
@@ -54,7 +66,14 @@ jobs:
         run: |
           python3 scripts/publish.py publish --tag "$FORGEJO_REF_NAME" \
             --image-id "$TESTED_IMAGE_ID" --repo "$GHCR_REPOSITORY"
+      - name: Publish verified native builds to GitHub Releases
+        env:
+          GHCR_REPOSITORY: ${{ vars.GHCR_REPOSITORY }}
+          PUBLIC_MIRROR_REPO: ${{ vars.PUBLIC_MIRROR_REPO }}
+          PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+        run: python3 scripts/github_release.py --tag "$FORGEJO_REF_NAME"
       - name: Mirror the tested image to the internal registry if configured
+        if: ${{ !cancelled() && steps.public.outcome == 'success' }}
         env:
           INTERNAL_REGISTRY_REPO: ${{ secrets.INTERNAL_REGISTRY_REPO }}
           REGISTRY_USERNAME: ${{ secrets.INTERNAL_REGISTRY_USERNAME }}
