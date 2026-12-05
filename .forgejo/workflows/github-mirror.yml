@@ -1,0 +1,28 @@
+name: Mirror reviewed source to GitHub
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: caddy-dns-source-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sync reviewed main
+        shell: bash
+        env:
+          PUBLIC_MIRROR_REPO: ${{ vars.PUBLIC_MIRROR_REPO }}
+          PUBLIC_MIRROR_TOKEN: ${{ secrets.PUBLIC_MIRROR_TOKEN }}
+        run: |
+          [[ "$FORGEJO_EVENT_NAME" == push && "$FORGEJO_REF" == refs/heads/main ]]
+          bash scripts/mirror_source.sh main
