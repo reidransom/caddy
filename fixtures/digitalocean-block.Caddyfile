@@ -1,0 +1,8 @@
+digitalocean.example.test {
+	tls {
+		dns digitalocean {
+			api_token {env.TEST_DIGITALOCEAN_TOKEN}
+		}
+	}
+	respond "DigitalOcean"
+}

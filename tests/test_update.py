@@ -11,7 +11,7 @@ from pins import load_pins
 from update import CADDY_MODULE, MODULES, Upstream, plan
 
 CADDY = "v2.11.2"
-DIGITALOCEAN = "v0.0.0-20250606074528-04bde2867106"
+DIGITALOCEAN = "v0.0.0-20250606071607-dfa7af5c2e31"
 CLOUDFLARE = "v0.2.4"
 OLDER_COMMIT = "2025-05-01T00:00:00Z"
 NEWER_COMMIT = "2025-06-12T00:00:00Z"
@@ -53,7 +53,7 @@ class DependencyProposalsTest(unittest.TestCase):
         builder = self.manifest("2.11.2-builder", "a")
         runtime = self.manifest("2.11.2", "b")
         self.source = (
-            f"FROM caddy:2.11.2-builder@{builder} AS builder\n"
+            f"FROM --platform=$BUILDPLATFORM caddy:2.11.2-builder@{builder} AS builder\n"
             f"RUN xcaddy build {CADDY} \\\n"
             f"    --with {MODULES['digitalocean']}@{DIGITALOCEAN} \\\n"
             f"    --with {MODULES['cloudflare']}@{CLOUDFLARE}\n\n"

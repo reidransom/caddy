@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-from pins import PLATFORMS, ROOT, load_pins
+from pins import DIGITALOCEAN_ADAPTER, DIGITALOCEAN_BACKEND, PLATFORMS, ROOT, load_pins
 
 
 def smoke(image, platform):
@@ -27,33 +27,42 @@ def smoke(image, platform):
             stdout=subprocess.PIPE if capture else None,
         ).stdout
 
-    expected = {
-        "dns.providers.digitalocean": pins.digitalocean,
-        "dns.providers.cloudflare": pins.cloudflare,
-    }
+    build_info = None
+    digitalocean = "dns.providers.digitalocean"
+    cloudflare = "dns.providers.cloudflare"
     try:
         version = caddy("version", capture=True).split(maxsplit=1)
         if not version or version[0] != pins.caddy:
             raise ValueError(f"Caddy: expected {pins.caddy}, got {version[0] if version else '<empty>'}")
         modules = {
-            mod["module_name"]: mod.get("version")
+            mod["module_name"]: mod
             for mod in json.loads(caddy("list-modules", "--versions", "--json", "--skip-standard", capture=True))
         }
-        mismatches = [
-            f"{module}: expected {want}, got {modules.get(module) or '<missing version or module>'}"
-            for module, want in expected.items() if modules.get(module) != want
-        ]
+        mismatches = []
+        if modules.get(digitalocean, {}).get("package_url") != DIGITALOCEAN_ADAPTER:
+            mismatches.append(f"{digitalocean}: expected the local adapter")
+        if modules.get(cloudflare, {}).get("version") != pins.cloudflare:
+            mismatches.append(f"{cloudflare}: expected {pins.cloudflare}, got {modules.get(cloudflare, {}).get('version')}")
+        build_info = caddy("build-info", capture=True)
+        dependencies = {
+            fields[1]: fields[2] for line in build_info.splitlines()
+            if len(fields := line.split()) >= 3 and fields[0] == "dep"
+        }
+        if dependencies.get(DIGITALOCEAN_BACKEND) != pins.digitalocean:
+            mismatches.append(f"{DIGITALOCEAN_BACKEND}: expected {pins.digitalocean}, got {dependencies.get(DIGITALOCEAN_BACKEND)}")
         if mismatches:
             raise ValueError("\n".join(mismatches))
     except (ValueError, subprocess.CalledProcessError):
-        caddy("build-info", check=False)
+        if build_info is not None:
+            print(build_info, end="")
+        else:
+            caddy("build-info", check=False)
         raise
 
-    for module, version in expected.items():
-        provider = module.rsplit(".", 1)[1]
+    for provider in ("digitalocean", "digitalocean-block", "cloudflare"):
         fixture = (ROOT / "fixtures" / f"{provider}.Caddyfile").read_text()
         caddy("adapt", "--config", "-", "--adapter", "caddyfile", stdin=fixture, capture=True)
-        print(f"{module} {version}: adapted offline")
+        print(f"{provider}: adapted offline")
     print(f"Caddy {pins.caddy} ({platform}): smoke passed")
 
 

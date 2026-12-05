@@ -11,9 +11,11 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from pins import CADDY_RELEASE, DIGEST, PLATFORMS, load_pins
+from alpine_sources import SourceArchiveError, package_alpine_sources
+from pins import CADDY_RELEASE, DIGEST, PLATFORMS, ROOT, load_pins
 
 REPO_PATH = r"[a-z0-9]+(?:[._/-][a-z0-9]+)*"
+NOTICE_NAMES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES")
 ELF_MACHINE = {"linux/amd64": "Advanced Micro Devices X86-64", "linux/arm64": "AArch64"}
 MANIFEST_TYPES = ", ".join((
     "application/vnd.oci.image.manifest.v1+json",
@@ -137,11 +139,15 @@ def require_image(ref, image_id, config=None):
 
 def package_binary(image_id, directory, platform):
     binary = directory / f"caddy-{platform.replace('/', '-')}"
+    notice = binary.with_suffix(".NOTICES")
     container = docker("create", "--pull=never", "--platform", platform, image_id, capture=True).strip()
     try:
         docker("cp", "--follow-link", f"{container}:/usr/bin/caddy", str(binary))
+        docker("cp", "--follow-link", f"{container}:/usr/share/licenses/caddy-dns/THIRD_PARTY_NOTICES", str(notice))
     finally:
         docker("rm", "--volumes", container)
+    if notice.stat().st_size == 0:
+        raise ReleaseError(f"{notice.name} is empty")
     binary.chmod(0o755)
     elf = subprocess.check_output(
         ["readelf", "--wide", "--file-header", "--program-headers", "--dynamic", binary],
@@ -158,7 +164,7 @@ def package_binary(image_id, directory, platform):
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
     checksum.write_text(f"{digest.hexdigest()}  {binary.name}\n", encoding="ascii")
-    return binary, checksum
+    return binary, checksum, notice
 
 
 class ForgejoRelease:
@@ -222,9 +228,12 @@ def release_notes(ref, pins):
     return (f"Pull the verified image ({', '.join(PLATFORMS)}):\n\n"
             f"```sh\ndocker pull {ref}\n```\n\n"
             "For a native install, download `caddy-linux-amd64` or `caddy-linux-arm64` and its "
-            "matching `.sha256` file. Run `sha256sum --check` on the checksum file before installing.\n\n"
+            "matching `.sha256` and `.NOTICES` files. Run `sha256sum --check` on the checksum file "
+            "before installing. Corresponding Alpine base-image copyleft sources are attached as "
+            "`alpine-sources.tar.gz` with `alpine-sources.tar.gz.sha256`.\n\n"
             f"- Caddy: `{pins.caddy}`\n"
-            f"- `dns.providers.digitalocean`: `{pins.digitalocean}`\n"
+            f"- `dns.providers.digitalocean`: in-repo adapter using `github.com/libdns/digitalocean` "
+            f"backend `{pins.digitalocean}`\n"
             f"- `dns.providers.cloudflare`: `{pins.cloudflare}`\n")
 
 
@@ -268,13 +277,15 @@ def publish(args, pins, username="", password=""):
         release = ForgejoRelease(args.tag)
     with TemporaryDirectory(dir=args.notes_file.parent if args.local_http else None) as config:
         assets = [asset for platform in PLATFORMS for asset in package_binary(args.image_id, Path(config), platform)]
+        assets.extend(package_alpine_sources(args.image_id, Path(config)))
         canonical = push_verified_image(args, config, username, password)
 
         notes = release_notes(canonical, pins)
         # Keep the verified reference and versions in the log even if metadata creation fails.
         print(notes, end="", flush=True)
         if release is not None:
-            release.create(notes, assets)
+            notices = [ROOT / name for name in NOTICE_NAMES if (ROOT / name).is_file()]
+            release.create(notes, assets + notices)
         else:
             for asset in assets:
                 asset.replace(args.notes_file.parent / asset.name)
@@ -315,7 +326,7 @@ def main():
                 push_verified_image(args, config, username, password)
         else:
             publish(args, pins, username, password)
-    except (ReleaseError, OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (ReleaseError, SourceArchiveError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release failed: {error}\n")
 
 

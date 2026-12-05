@@ -15,10 +15,10 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-from pins import CADDY_RELEASE, DOCKERFILE, GO_VERSION, PLATFORMS, ROOT, load_pins
+from pins import CADDY_RELEASE, DIGITALOCEAN_BACKEND, DOCKERFILE, GO_VERSION, PLATFORMS, ROOT, load_pins
 
 CADDY_MODULE = "github.com/caddyserver/caddy/v2"
-MODULES = {name: f"github.com/caddy-dns/{name}" for name in ("digitalocean", "cloudflare")}
+MODULES = {"digitalocean": DIGITALOCEAN_BACKEND, "cloudflare": "github.com/caddy-dns/cloudflare"}
 IMAGE_MANIFESTS = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -122,7 +122,8 @@ def caddy_proposal(pins, upstream):
             return None
         title = f"Bump Caddy to {version}" if version != pins.caddy else f"Refresh Caddy {version} image digests"
         return Proposal("caddy", title, (
-            (f"FROM caddy:{old_tag}-builder@{pins.builder_digest} AS builder", f"FROM caddy:{tag}-builder@{builder} AS builder"),
+            (f"FROM --platform=$BUILDPLATFORM caddy:{old_tag}-builder@{pins.builder_digest} AS builder",
+             f"FROM --platform=$BUILDPLATFORM caddy:{tag}-builder@{builder} AS builder"),
             (f"RUN xcaddy build {pins.caddy} \\", f"RUN xcaddy build {version} \\"),
             (f"FROM caddy:{old_tag}@{pins.runtime_digest}", f"FROM caddy:{tag}@{runtime}"),
         ))
