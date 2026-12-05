@@ -169,7 +169,7 @@ class ForgejoSourceTests(unittest.TestCase):
 
                 def response(path):
                     if path == f'/tags/{TAG}':
-                        return {'id': TAG_ID}
+                        return {'id': TAG_ID, 'commit': {'sha': COMMIT}}
                     if path == f'/releases/tags/{TAG}':
                         return {'draft': False, 'tag_name': TAG, 'body': f'docker pull {REF}\n\n(private operator notes)',
                                 'assets': [{'name': name, 'type': 'attachment', 'size': len(data),
@@ -187,15 +187,15 @@ class ForgejoSourceTests(unittest.TestCase):
                      patch.object(api, 'download', side_effect=download):
                     if corrupt == 'binary':
                         with self.assertRaisesRegex(ReleaseError, 'checksum mismatch.*arm64'):
-                            from_forgejo(api, TAG, TAG_ID, GHCR, pins, Path(work))
+                            from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                     elif corrupt == 'notice':
                         with self.assertRaisesRegex(ReleaseError, 'arm64\\.NOTICES is empty'):
-                            from_forgejo(api, TAG, TAG_ID, GHCR, pins, Path(work))
+                            from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                     elif corrupt == 'alpine_sources':
                         with self.assertRaisesRegex(ReleaseError, 'checksum mismatch.*alpine-sources'):
-                            from_forgejo(api, TAG, TAG_ID, GHCR, pins, Path(work))
+                            from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                     else:
-                        notes, assets = from_forgejo(api, TAG, TAG_ID, GHCR, pins, Path(work))
+                        notes, assets = from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                         self.assertIn(REF, notes)
                         self.assertIn('matching `.sha256` and `.NOTICES` files', notes)
                         self.assertIn('`github.com/libdns/digitalocean` backend `v0.0.1`', notes)
@@ -209,6 +209,11 @@ class ForgejoSourceTests(unittest.TestCase):
                         self.assertEqual({a['name']: a['digest'] for a in github.release['assets']},
                                          {n: f'sha256:{digest(data)}' for n, data in payloads.items()
                                           if n != 'private.txt'})
+                        # Also verify dereferenced local tag ref (as left by actions/checkout) matches annotated Forgejo tag
+                        notes2, assets2 = from_forgejo(api, TAG, COMMIT, COMMIT, GHCR, pins, Path(work))
+                        self.assertEqual((notes2, assets2), (notes, assets))
+                        with self.assertRaisesRegex(ReleaseError, 'does not match'):
+                            from_forgejo(api, TAG, 'f' * 40, 'f' * 40, GHCR, pins, Path(work))
 
     def test_attachment_origin_and_redirect_do_not_disclose_token(self):
         api = API('https://forge.example/api/v1/repos/example/caddy-dns', 'token placeholder')

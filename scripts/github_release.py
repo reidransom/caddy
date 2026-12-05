@@ -89,9 +89,10 @@ def attachments(items):
     return by_name
 
 
-def from_forgejo(api, tag, tag_object, ghcr_repo, pins, directory):
+def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory):
     source_tag = api.request(f"/tags/{tag}")
-    if source_tag["id"] != tag_object:
+    source_commit = (source_tag.get("commit") or {}).get("sha")
+    if source_commit != commit or (tag_object != commit and source_tag.get("id") != tag_object):
         raise ReleaseError("Forgejo tag does not match the local release tag")
     source = api.request(f"/releases/tags/{tag}")
     if source["draft"] or source["tag_name"] != tag:
@@ -255,7 +256,7 @@ def main():
                      {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
         with TemporaryDirectory() as work:
             directory = Path(work)
-            notes, digests = from_forgejo(source, args.tag, tag_object, ghcr_repo, pins, directory)
+            notes, digests = from_forgejo(source, args.tag, commit, tag_object, ghcr_repo, pins, directory)
             url = publish_github(target, f"https://uploads.github.com/repos/{target_repo}", args.tag, commit,
                                  notes, directory, digests)
         print(url)

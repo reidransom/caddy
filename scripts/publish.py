@@ -181,7 +181,9 @@ class ForgejoRelease:
         self.commit = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
         tag_object = subprocess.check_output(["git", "rev-parse", "--verify", ref], text=True).strip()
         with self.request(f"/tags/{tag}") as response:
-            if json.load(response)["id"] != tag_object:
+            remote_tag = json.load(response)
+            remote_commit = (remote_tag.get("commit") or {}).get("sha")
+            if remote_commit != self.commit or (tag_object != self.commit and remote_tag.get("id") != tag_object):
                 raise ReleaseError(f"Forgejo tag {tag} changed since checkout")
         try:
             with self.request(f"/releases/tags/{tag}"):
