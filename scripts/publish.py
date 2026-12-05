@@ -226,9 +226,20 @@ class ForgejoRelease:
                 raise ReleaseError(f"publishing Forgejo release returned HTTP {response.status}, expected 200")
 
 
+def floating_tags(caddy_version):
+    match = re.fullmatch(rf"v({CADDY_RELEASE})", caddy_version)
+    if not match:
+        raise ReleaseError(f"cannot derive floating tags from {caddy_version!r}")
+    major, minor, _ = match[1].split(".")
+    return (f"{major}.{minor}", major, "latest")
+
+
 def release_notes(ref, pins):
+    repo = ref.split("@", 1)[0]
+    tags = ", ".join(f"`{repo}:{tag}`" for tag in floating_tags(pins.caddy))
     return (f"Pull the verified image ({', '.join(PLATFORMS)}):\n\n"
             f"```sh\ndocker pull {ref}\n```\n\n"
+            f"Floating tags updated to this digest: {tags}.\n\n"
             "For a native install, download `caddy-linux-amd64` or `caddy-linux-arm64` and its "
             "matching `.sha256` and `.NOTICES` files. Run `sha256sum --check` on the checksum file "
             "before installing. Corresponding Alpine base-image copyleft sources are attached as "
@@ -245,7 +256,7 @@ def require_source_image(image_id):
     require_image(image_id, image_id)
 
 
-def push_verified_image(args, config, username, password):
+def push_verified_image(args, pins, config, username, password):
     authorization = None
     if not args.local_http:
         host = args.repo.split("/", 1)[0]
@@ -264,6 +275,13 @@ def push_verified_image(args, config, username, password):
     for platform in PLATFORMS:
         docker("pull", "--platform", platform, canonical, config=config)
     require_image(canonical, args.image_id, config=config)
+    for alias in floating_tags(pins.caddy):
+        alias_ref = f"{args.repo}:{alias}"
+        docker("image", "tag", args.image_id, alias_ref, config=config)
+        docker("push", alias_ref, config=config)
+        alias_digest = resolve_digest(args.repo, alias, args.local_http, authorization)
+        if alias_digest != digest:
+            raise ReleaseError(f"{alias_ref} resolved to {alias_digest}; expected {digest}")
     return canonical
 
 
@@ -280,7 +298,7 @@ def publish(args, pins, username="", password=""):
     with TemporaryDirectory(dir=args.notes_file.parent if args.local_http else None) as config:
         assets = [asset for platform in PLATFORMS for asset in package_binary(args.image_id, Path(config), platform)]
         assets.extend(package_alpine_sources(args.image_id, Path(config)))
-        canonical = push_verified_image(args, config, username, password)
+        canonical = push_verified_image(args, pins, config, username, password)
 
         notes = release_notes(canonical, pins)
         # Keep the verified reference and versions in the log even if metadata creation fails.
@@ -331,7 +349,7 @@ def main():
         if internal:
             require_source_image(args.image_id)
             with TemporaryDirectory() as config:
-                push_verified_image(args, config, username, password)
+                push_verified_image(args, pins, config, username, password)
         else:
             publish(args, pins, username, password)
     except (ReleaseError, SourceArchiveError, OSError, ValueError, subprocess.CalledProcessError) as error:

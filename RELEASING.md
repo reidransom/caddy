@@ -44,7 +44,8 @@ ACME issuance, or token permissions.
   Actions secrets. The repo value is `<registry-host>/<image-path>` with no
   scheme or tag. Leave all three unset to skip the internal push. Use a
   registry with HTTPS and give only the release job write access to each
-  destination, or enforce immutable tags at the registry.
+  destination; enforce immutable tags only for `v*` release tags if supported
+  by the registry, since floating tags are updated on each release.
 - Enable Forgejo release attachments. Allow uploads of the native executable
   and checksum, including through the reverse proxy.
 
@@ -91,19 +92,21 @@ To preview proposals without writing anything, run `python3 scripts/update.py`.
    for plugin or packaging changes on that version. Never reuse a published tag.
 2. The tag job builds one multi-platform image, smokes both variants, and
    extracts each static executable with a SHA-256 checksum and notices. It
-   pushes the image to GHCR, verifies the pulled digest against the tested image,
-   and publishes the Forgejo release after attaching the native assets.
+   pushes the immutable release tag to GHCR, verifies the pulled digest against
+   the tested image, then updates and verifies the floating `<major>.<minor>`,
+   `<major>`, and `latest` tags (for example `2.11`, `2`, and `latest`) against
+   that same digest before publishing the Forgejo release with native assets.
    The GitHub release waits for the matching mirrored tag, uploads the same
    assets from Forgejo, and publishes the draft only after verifying every
-   asset. Use the canonical `ghcr.io/<owner>/<repo>@sha256:…` in container
-   configuration. The optional internal push uses the same tested image and
-   its address is not included in release notes. No `latest` tag
-   is published.
-3. Roll back by restoring the previous digest or reinstalling the previous
-   release's executable after verifying its checksum. Do not retag an
-   existing release. If asset upload fails, the Forgejo release stays a draft
-   and the image tag cannot be replaced. Recover the executable from the
-   verified digest in the job log before completing the draft.
+   asset. Users can pull the floating tags or pin the canonical
+   `ghcr.io/<owner>/<repo>@sha256:…` digest in container configuration. The
+   optional internal push uses the same tested image and tags, and its address
+   is not included in release notes.
+3. Roll back by pinning the previous release tag or digest, or reinstalling the
+   previous release's executable after verifying its checksum. Do not retag an
+   existing `v*` release. If asset upload fails, the Forgejo release stays a
+   draft and the `v*` image tag cannot be replaced. Recover the executable from
+   the verified digest in the job log before completing the draft.
    If only the internal push fails, the GHCR image and Forgejo release are
    already published. Recover from the verified GHCR digest rather than
    rerunning public publication.

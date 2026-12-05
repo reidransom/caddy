@@ -4,7 +4,18 @@ A Linux/amd64 and Linux/arm64 Caddy image with DigitalOcean and Cloudflare DNS s
 
 ## Use a release
 
-On the GitHub mirror, open the linked **Packages** entry and copy the digest-pinned `ghcr.io/reidransom/caddy@sha256:…` reference. Pin that digest in your container configuration so rollbacks are explicit. Supply DNS credentials at runtime; none are included in the image.
+Run the published image from GHCR using the `latest`, `2.11`, or `2` tag:
+
+```sh
+docker run -d --name caddy \
+  -p 80:80 -p 443:443 -p 443:443/udp \
+  -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+  -v caddy_data:/data \
+  -v caddy_config:/config \
+  ghcr.io/reidransom/caddy:latest
+```
+
+To track a minor or major release line, use `ghcr.io/reidransom/caddy:2.11` or `ghcr.io/reidransom/caddy:2` instead of `latest`. Supply DNS credentials at runtime (for example with `-e`); none are included in the image.
 
 ### Install without Docker
 

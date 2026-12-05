@@ -197,6 +197,7 @@ class ForgejoSourceTests(unittest.TestCase):
                     else:
                         notes, assets = from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                         self.assertIn(REF, notes)
+                        self.assertIn(f'`{GHCR}:2.11`, `{GHCR}:2`, `{GHCR}:latest`', notes)
                         self.assertIn('matching `.sha256` and `.NOTICES` files', notes)
                         self.assertIn('`github.com/libdns/digitalocean` backend `v0.0.1`', notes)
                         self.assertIn('dns.providers.cloudflare', notes)

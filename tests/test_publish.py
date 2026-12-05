@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import tempfile
@@ -40,6 +41,13 @@ class ReleaseTagTests(unittest.TestCase):
     def test_well_formed_tag_must_match_pin(self):
         with self.assertRaisesRegex(publish.ReleaseError, 'does not match Caddy pin'):
             publish.validate_tag('v2.11.1-r2', PINS)
+
+    def test_floating_tags_derive_minor_major_and_latest(self):
+        self.assertEqual(publish.floating_tags('v2.11.2'), ('2.11', '2', 'latest'))
+        self.assertEqual(publish.floating_tags('v3.0.1'), ('3.0', '3', 'latest'))
+        for invalid in ('2.11.2', 'v2.11', 'v2.11.2-r1', 'latest'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(publish.ReleaseError, 'floating tags'):
+                publish.floating_tags(invalid)
 
     def test_http_fixture_mode_cannot_target_production(self):
         with self.assertRaisesRegex(publish.ReleaseError, 'loopback registry'):
@@ -125,10 +133,69 @@ class RegistryGuardTests(unittest.TestCase):
                 responses = [registry_error(404, ('MANIFEST_UNKNOWN',)), ManifestResponse()]
                 with (patch('publish.package_binary'), patch('publish.package_alpine_sources', return_value=()),
                       patch('publish.open_request', side_effect=responses),
-                      patch('publish.docker', side_effect=docker_result)):
+                      patch('publish.docker', side_effect=docker_result) as docker):
                     with self.assertRaisesRegex(publish.ReleaseError, 'resolved to .* expected'):
                         publish.publish(args, PINS)
+                self.assertEqual([call.args[1] for call in docker.call_args_list if call.args[0] == 'push'],
+                                 [f'{REPO}:{TAG}'])
                 self.assertFalse(notes.exists())
+
+    def test_verified_publish_pushes_floating_tags_and_checks_their_digests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / 'notes'
+            args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
+
+            def docker_result(*command, **kwargs):
+                if "--platform" in command:
+                    return command[3]
+                if command[:2] == ('image', 'inspect'):
+                    return IMAGE
+
+            responses = [
+                registry_error(404, ('MANIFEST_UNKNOWN',)),
+                ManifestResponse(digest=DIGEST),
+                ManifestResponse(digest=DIGEST),
+                ManifestResponse(digest=DIGEST),
+                ManifestResponse(digest=DIGEST),
+            ]
+            with (contextlib.redirect_stdout(io.StringIO()),
+                  patch('publish.package_binary', return_value=()),
+                  patch('publish.package_alpine_sources', return_value=()),
+                  patch('publish.open_request', side_effect=responses) as request,
+                  patch('publish.docker', side_effect=docker_result) as docker):
+                publish.publish(args, PINS)
+            self.assertEqual([call.args[1] for call in docker.call_args_list if call.args[0] == 'push'],
+                             [f'{REPO}:{TAG}', f'{REPO}:2.11', f'{REPO}:2', f'{REPO}:latest'])
+            self.assertEqual([call.args[0].full_url.rsplit('/', 1)[-1] for call in request.call_args_list],
+                             [TAG, TAG, '2.11', '2', 'latest'])
+            rendered = notes.read_text(encoding='utf-8')
+            self.assertIn(f'docker pull {REPO}@{DIGEST}', rendered)
+            for alias in ('2.11', '2', 'latest'):
+                self.assertIn(f'`{REPO}:{alias}`', rendered)
+
+    def test_mismatched_floating_tag_digest_aborts_before_writing_notes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / 'notes'
+            args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
+
+            def docker_result(*command, **kwargs):
+                if "--platform" in command:
+                    return command[3]
+                if command[:2] == ('image', 'inspect'):
+                    return IMAGE
+
+            responses = [
+                registry_error(404, ('MANIFEST_UNKNOWN',)),
+                ManifestResponse(digest=DIGEST),
+                ManifestResponse(digest='sha256:' + 'c' * 64),
+            ]
+            with (patch('publish.package_binary', return_value=()),
+                  patch('publish.package_alpine_sources', return_value=()),
+                  patch('publish.open_request', side_effect=responses),
+                  patch('publish.docker', side_effect=docker_result)):
+                with self.assertRaisesRegex(publish.ReleaseError, f'{REPO}:2\\.11 resolved to .* expected {DIGEST}'):
+                    publish.publish(args, PINS)
+            self.assertFalse(notes.exists())
 
 
 class NativeAssetTests(unittest.TestCase):
