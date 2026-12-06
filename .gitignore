@@ -1,5 +1,6 @@
 # Local planning and tickets
 .scratch/
+local/
 
 # Secrets and local environment
 .env

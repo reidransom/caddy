@@ -52,8 +52,8 @@ jobs:
       - name: Build and smoke-test the image by ID
         id: smoke
         run: |
-          just build caddy-dns:release-ci
-          image_id=$(docker image inspect --format '{{.Id}}' caddy-dns:release-ci)
+          just build ghcr.io/reidransom/caddy:release-ci
+          image_id=$(docker image inspect --format '{{.Id}}' ghcr.io/reidransom/caddy:release-ci)
           just smoke "$image_id"
           printf 'image_id=%s\n' "$image_id" >> "$FORGEJO_OUTPUT"
       - name: Publish the verified image to GHCR and attach native builds
