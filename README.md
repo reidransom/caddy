@@ -1,6 +1,11 @@
-# Caddy DNS
+# pfly Caddy
 
-A Linux/amd64 and Linux/arm64 Caddy image with DigitalOcean and Cloudflare DNS support for ACME DNS-01. It keeps upstream Caddy's startup and filesystem defaults. The [Dockerfile](Dockerfile) pins Caddy, its base images, the Cloudflare plugin, and the backend for the local DigitalOcean adapter.
+A Caddy build with DigitalOcean and Cloudflare DNS support for ACME DNS-01.
+
+Localized services via tailscale have become ubiquitous.  There are many services being tested 
+in homelab setups that need domains and https without being exposed on the public internet.
+This is a caddy build that has the Cloudflare DNS extension built-in because they have the 
+absolute cheapest domain registration I have found along with great API support.
 
 ## Use a release
 
