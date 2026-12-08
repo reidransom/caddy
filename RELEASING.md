@@ -15,9 +15,9 @@ just smoke
 ```
 
 `just smoke <local-image-or-digest>` checks Caddy and module versions
-against `Dockerfile`, then adapts one Caddyfile per provider. The containers
-cannot use the network. This checks config compatibility, not DNS API access,
-ACME issuance, or token permissions.
+against `Dockerfile` and `modules.txt`, then adapts matching provider fixtures
+from `fixtures/`. The containers cannot use the network. This checks config
+compatibility, not DNS API access, ACME issuance, or token permissions.
 
 ## Set up Forgejo and the registry
 
@@ -80,9 +80,10 @@ token needs to push to the fork and open PRs against the parent.
 
 Disable Actions on the fork. Allow its PR verification runs using Forgejo's
 fork approval controls, and review the PRs normally. Caddy and its two image
-digests are reviewed together; the Cloudflare plugin and DigitalOcean backend
-bumps are independent. The updater does not merge PRs or create release tags.
-To preview proposals without writing anything, run `python3 scripts/update.py`.
+digests in `Dockerfile` are reviewed together; each pinned module in
+`modules.txt` is bumped independently. The updater does not merge PRs or create
+release tags. To preview proposals without writing anything, run
+`python3 scripts/update.py`.
 
 ## Release and roll back
 

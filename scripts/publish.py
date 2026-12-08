@@ -237,6 +237,10 @@ def floating_tags(caddy_version):
 def release_notes(ref, pins):
     repo = ref.split("@", 1)[0]
     tags = ", ".join(f"`{repo}:{tag}`" for tag in floating_tags(pins.caddy))
+    module_lines = "".join(
+        f"- `{pin.module}`: `{pin.version or pin.replacement}`\n"
+        for pin in pins.modules
+    )
     return (f"Pull the verified image ({', '.join(PLATFORMS)}):\n\n"
             f"```sh\ndocker pull {ref}\n```\n\n"
             f"Floating tags updated to this digest: {tags}.\n\n"
@@ -245,9 +249,7 @@ def release_notes(ref, pins):
             "before installing. Corresponding Alpine base-image copyleft sources are attached as "
             "`alpine-sources.tar.gz` with `alpine-sources.tar.gz.sha256`.\n\n"
             f"- Caddy: `{pins.caddy}`\n"
-            f"- `dns.providers.digitalocean`: in-repo adapter using `github.com/libdns/digitalocean` "
-            f"backend `{pins.digitalocean}`\n"
-            f"- `dns.providers.cloudflare`: `{pins.cloudflare}`\n")
+            f"{module_lines}")
 
 
 def require_source_image(image_id):

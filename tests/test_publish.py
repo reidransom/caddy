@@ -9,9 +9,18 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 import publish
-from pins import Pins
+from pins import ModulePin, Pins
 
-PINS = Pins('v2.11.2', 'sha256:' + '1' * 64, 'sha256:' + '2' * 64, 'v0.0.1', 'v0.2.4')
+PINS = Pins(
+    'v2.11.2',
+    'sha256:' + '1' * 64,
+    'sha256:' + '2' * 64,
+    (
+        ModulePin('github.com/libdns/digitalocean', version='v0.0.1'),
+        ModulePin('caddy-dns.local/digitalocean', replacement='/src/digitalocean'),
+        ModulePin('github.com/caddy-dns/cloudflare', version='v0.2.4'),
+    ),
+)
 TAG = 'v2.11.2-r1'
 REPO = 'localhost:5000/caddy-dns'
 GHCR_REPO = 'ghcr.io/example/caddy-dns'

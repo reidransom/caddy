@@ -7,7 +7,7 @@ from urllib.request import Request
 from unittest.mock import patch
 
 from github_release import API, HTTPSRedirect, ReleaseError, from_forgejo, publish_github, require_github_tag
-from pins import Pins
+from pins import ModulePin, Pins
 
 TAG = 'v2.11.2-r1'
 COMMIT = 'a' * 40
@@ -140,7 +140,16 @@ class GitHubReleaseTests(unittest.TestCase):
 
 class ForgejoSourceTests(unittest.TestCase):
     def test_copies_only_checked_assets_and_regenerates_public_notes(self):
-        pins = Pins('v2.11.2', '', '', 'v0.0.1', 'v0.2.4')
+        pins = Pins(
+            'v2.11.2',
+            '',
+            '',
+            (
+                ModulePin('github.com/libdns/digitalocean', version='v0.0.1'),
+                ModulePin('caddy-dns.local/digitalocean', replacement='/src/digitalocean'),
+                ModulePin('github.com/caddy-dns/cloudflare', version='v0.2.4'),
+            ),
+        )
         for corrupt in (None, 'binary', 'notice', 'alpine_sources'):
             with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as work:
                 root = Path(work) / 'checkout'
@@ -199,8 +208,8 @@ class ForgejoSourceTests(unittest.TestCase):
                         self.assertIn(REF, notes)
                         self.assertIn(f'`{GHCR}:2.11`, `{GHCR}:2`, `{GHCR}:latest`', notes)
                         self.assertIn('matching `.sha256` and `.NOTICES` files', notes)
-                        self.assertIn('`github.com/libdns/digitalocean` backend `v0.0.1`', notes)
-                        self.assertIn('dns.providers.cloudflare', notes)
+                        self.assertIn('- `github.com/libdns/digitalocean`: `v0.0.1`', notes)
+                        self.assertIn('- `github.com/caddy-dns/cloudflare`: `v0.2.4`', notes)
                         self.assertNotIn('private operator notes', notes)
                         self.assertEqual(assets, {n: digest(data) for n, data in payloads.items() if n != 'private.txt'})
                         self.assertFalse((Path(work) / 'private.txt').exists())

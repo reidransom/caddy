@@ -1,0 +1,6 @@
+# Pinned xcaddy modules (one --with spec per line; blank lines and # comments are ignored).
+# Pin every external module to an exact version (@vX.Y.Z or pseudo-version) for reproducible builds.
+# Find Caddy DNS providers at https://github.com/caddy-dns
+github.com/libdns/digitalocean@v0.0.0-20250606071607-dfa7af5c2e31
+caddy-dns.local/digitalocean=/src/digitalocean
+github.com/caddy-dns/cloudflare@v0.2.4

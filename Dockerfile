@@ -2,10 +2,13 @@ FROM --platform=$BUILDPLATFORM caddy:2.11.2-builder@sha256:1ecefa333507828a592aa
 ARG TARGETARCH
 ENV GOARCH=$TARGETARCH XCADDY_PRINT_VERSION=0
 COPY digitalocean/ /src/digitalocean/
-RUN xcaddy build v2.11.2 \
-    --with github.com/libdns/digitalocean@v0.0.0-20250606071607-dfa7af5c2e31 \
-    --with caddy-dns.local/digitalocean=/src/digitalocean \
-    --with github.com/caddy-dns/cloudflare@v0.2.4
+COPY modules.txt /src/modules.txt
+RUN set -euf; \
+    set --; \
+    for spec in $(sed 's/#.*//' /src/modules.txt); do \
+        set -- "$@" --with "$spec"; \
+    done; \
+    xcaddy build v2.11.2 "$@"
 COPY scripts/collect_notices.go /src/collect_notices.go
 RUN GOARCH= go run /src/collect_notices.go /usr/bin/caddy > /tmp/THIRD_PARTY_NOTICES
 

@@ -3,7 +3,11 @@ import json
 import subprocess
 import sys
 
-from pins import DIGITALOCEAN_ADAPTER, DIGITALOCEAN_BACKEND, PLATFORMS, ROOT, load_pins
+from pins import PLATFORMS, ROOT, load_pins
+
+
+def matches_module(package_url, module_path):
+    return package_url == module_path or package_url.startswith(module_path + "/")
 
 
 def smoke(image, platform):
@@ -28,28 +32,31 @@ def smoke(image, platform):
         ).stdout
 
     build_info = None
-    digitalocean = "dns.providers.digitalocean"
-    cloudflare = "dns.providers.cloudflare"
+    nonstandard = []
     try:
         version = caddy("version", capture=True).split(maxsplit=1)
         if not version or version[0] != pins.caddy:
             raise ValueError(f"Caddy: expected {pins.caddy}, got {version[0] if version else '<empty>'}")
-        modules = {
-            mod["module_name"]: mod
-            for mod in json.loads(caddy("list-modules", "--versions", "--json", "--skip-standard", capture=True))
-        }
-        mismatches = []
-        if modules.get(digitalocean, {}).get("package_url") != DIGITALOCEAN_ADAPTER:
-            mismatches.append(f"{digitalocean}: expected the local adapter")
-        if modules.get(cloudflare, {}).get("version") != pins.cloudflare:
-            mismatches.append(f"{cloudflare}: expected {pins.cloudflare}, got {modules.get(cloudflare, {}).get('version')}")
+        nonstandard = json.loads(caddy("list-modules", "--versions", "--json", "--skip-standard", capture=True))
         build_info = caddy("build-info", capture=True)
         dependencies = {
             fields[1]: fields[2] for line in build_info.splitlines()
             if len(fields := line.split()) >= 3 and fields[0] == "dep"
         }
-        if dependencies.get(DIGITALOCEAN_BACKEND) != pins.digitalocean:
-            mismatches.append(f"{DIGITALOCEAN_BACKEND}: expected {pins.digitalocean}, got {dependencies.get(DIGITALOCEAN_BACKEND)}")
+        mismatches = []
+        for pin in pins.modules:
+            registered = [mod for mod in nonstandard if matches_module(mod.get("package_url", ""), pin.module)]
+            if pin.replacement is not None:
+                if not registered:
+                    mismatches.append(f"{pin.module}: expected a registered local module")
+                continue
+            if dependencies.get(pin.module) != pin.version:
+                mismatches.append(f"{pin.module}: expected {pin.version}, got {dependencies.get(pin.module)}")
+            for mod in registered:
+                if mod.get("version") != pin.version:
+                    mismatches.append(
+                        f"{mod.get('module_name')}: expected {pin.version}, got {mod.get('version')}"
+                    )
         if mismatches:
             raise ValueError("\n".join(mismatches))
     except (ValueError, subprocess.CalledProcessError):
@@ -59,10 +66,20 @@ def smoke(image, platform):
             caddy("build-info", check=False)
         raise
 
-    for provider in ("digitalocean", "digitalocean-block", "cloudflare"):
-        fixture = (ROOT / "fixtures" / f"{provider}.Caddyfile").read_text()
-        caddy("adapt", "--config", "-", "--adapter", "caddyfile", stdin=fixture, capture=True)
-        print(f"{provider}: adapted offline")
+    registered_dns = {
+        mod["module_name"].removeprefix("dns.providers.")
+        for mod in nonstandard
+        if mod.get("module_name", "").startswith("dns.providers.")
+    }
+    fixtures_dir = ROOT / "fixtures"
+    if fixtures_dir.is_dir():
+        for fixture_path in sorted(fixtures_dir.glob("*.Caddyfile")):
+            provider = fixture_path.stem.split("-", 1)[0]
+            if provider not in registered_dns:
+                print(f"{fixture_path.stem}: skipped (dns.providers.{provider} not built)")
+                continue
+            caddy("adapt", "--config", "-", "--adapter", "caddyfile", stdin=fixture_path.read_text(encoding="utf-8"), capture=True)
+            print(f"{fixture_path.stem}: adapted offline")
     print(f"Caddy {pins.caddy} ({platform}): smoke passed")
 
 

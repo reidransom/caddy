@@ -1,11 +1,8 @@
 # pfly Caddy
 
-A Caddy build with DigitalOcean and Cloudflare DNS support for ACME DNS-01.
+A Caddy build with Cloudflare and DigitalOcean DNS support for ACME DNS-01.
 
-Localized services via tailscale have become ubiquitous.  There are many services being tested 
-in homelab setups that need domains and https without being exposed on the public internet.
-This is a caddy build that has the Cloudflare DNS extension built-in because they have the 
-absolute cheapest domain registration I have found along with great API support.
+Private services over Tailscale have become ubiquitous in homelab setups that need real domains and HTTPS without exposing anything to the public internet. This build includes the Cloudflare DNS module (cheap domain registration with solid API support) along with DigitalOcean DNS so Caddy can issue certificates via DNS-01 out of the box.
 
 ## Use a release
 
@@ -42,6 +39,6 @@ just build
 just smoke
 ```
 
-The smoke check verifies the Caddy and module versions and adapts a Caddyfile for each provider offline. It does not contact DNS providers or request certificates.
+The smoke check verifies the Caddy and module versions from [modules.txt](modules.txt) and adapts matching provider fixtures offline. To customize DNS providers or Caddy modules in a fork, edit [modules.txt](modules.txt) with pinned `module@version` entries and rebuild.
 
 See [RELEASING.md](RELEASING.md) for CI setup, publishing, and rollback.

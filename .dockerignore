@@ -1,5 +1,6 @@
 **
 !digitalocean/
+!modules.txt
 !scripts/collect_notices.go
 !LICENSE
 !NOTICE
