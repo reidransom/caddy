@@ -16,8 +16,7 @@ PINS = Pins(
     'sha256:' + '1' * 64,
     'sha256:' + '2' * 64,
     (
-        ModulePin('github.com/libdns/digitalocean', version='v0.0.1'),
-        ModulePin('caddy-dns.local/digitalocean', replacement='/src/digitalocean'),
+        ModulePin('github.com/caddy-dns/digitalocean', version='v0.0.1'),
         ModulePin('github.com/caddy-dns/cloudflare', version='v0.2.4'),
     ),
 )
@@ -109,7 +108,7 @@ class RegistryGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             notes = Path(directory) / 'notes'
             args = SimpleNamespace(tag=TAG, repo=REPO, local_http=True, image_id=IMAGE, notes_file=notes)
-            with (patch('publish.package_binary'), patch('publish.package_alpine_sources', return_value=()),
+            with (patch('publish.package_binary'),
                   patch('publish.open_request', return_value=ManifestResponse()),
                   patch('publish.docker') as docker):
                 docker.side_effect = lambda *args, **kwargs: args[3] if "--platform" in args else IMAGE
@@ -140,7 +139,7 @@ class RegistryGuardTests(unittest.TestCase):
                         return DIGEST if actual == DIGEST and command[-1] != IMAGE else IMAGE
 
                 responses = [registry_error(404, ('MANIFEST_UNKNOWN',)), ManifestResponse()]
-                with (patch('publish.package_binary'), patch('publish.package_alpine_sources', return_value=()),
+                with (patch('publish.package_binary'),
                       patch('publish.open_request', side_effect=responses),
                       patch('publish.docker', side_effect=docker_result) as docker):
                     with self.assertRaisesRegex(publish.ReleaseError, 'resolved to .* expected'):
@@ -169,7 +168,6 @@ class RegistryGuardTests(unittest.TestCase):
             ]
             with (contextlib.redirect_stdout(io.StringIO()),
                   patch('publish.package_binary', return_value=()),
-                  patch('publish.package_alpine_sources', return_value=()),
                   patch('publish.open_request', side_effect=responses) as request,
                   patch('publish.docker', side_effect=docker_result) as docker):
                 publish.publish(args, PINS)
@@ -199,7 +197,6 @@ class RegistryGuardTests(unittest.TestCase):
                 ManifestResponse(digest='sha256:' + 'c' * 64),
             ]
             with (patch('publish.package_binary', return_value=()),
-                  patch('publish.package_alpine_sources', return_value=()),
                   patch('publish.open_request', side_effect=responses),
                   patch('publish.docker', side_effect=docker_result)):
                 with self.assertRaisesRegex(publish.ReleaseError, f'{REPO}:2\\.11 resolved to .* expected {DIGEST}'):
@@ -208,41 +205,33 @@ class RegistryGuardTests(unittest.TestCase):
 
 
 class NativeAssetTests(unittest.TestCase):
-    def test_packages_notice_from_the_binary_container_and_rejects_empty_notice(self):
-        for contents in (b'License inventory for caddy-linux-arm64\n', b''):
-            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as directory:
-                def docker(command, *args, **_):
-                    if command == 'create':
-                        self.assertEqual(args, ('--pull=never', '--platform', 'linux/arm64', IMAGE))
-                        return 'container\n'
-                    if command == 'rm':
-                        self.assertEqual(args, ('--volumes', 'container'))
-                        return
-                    self.assertEqual(command, 'cp')
-                    sources = {'container:/usr/bin/caddy': b'ELF fixture',
-                               'container:/usr/share/licenses/caddy-dns/THIRD_PARTY_NOTICES': contents}
-                    Path(args[-1]).write_bytes(sources[args[-2]])
+    def test_packages_binary_and_checksum_from_container(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def docker(command, *args, **_):
+                if command == 'create':
+                    self.assertEqual(args, ('--pull=never', '--platform', 'linux/arm64', IMAGE))
+                    return 'container\n'
+                if command == 'rm':
+                    self.assertEqual(args, ('--volumes', 'container'))
+                    return
+                self.assertEqual(command, 'cp')
+                self.assertEqual(args[-2], 'container:/usr/bin/caddy')
+                Path(args[-1]).write_bytes(b'ELF fixture')
 
-                with (patch('publish.docker', side_effect=docker) as run,
-                      patch('publish.subprocess.check_output', return_value='  Machine: AArch64\n')):
-                    if contents:
-                        binary, checksum, notice = publish.package_binary(IMAGE, Path(directory), 'linux/arm64')
-                        self.assertEqual(notice.read_bytes(), contents)
-                        self.assertEqual(notice.name, f'{binary.name}.NOTICES')
-                        self.assertEqual(checksum.read_text().split()[-1], binary.name)
-                    else:
-                        with self.assertRaisesRegex(publish.ReleaseError, 'arm64\\.NOTICES is empty'):
-                            publish.package_binary(IMAGE, Path(directory), 'linux/arm64')
-                    self.assertEqual(run.call_args.args, ('rm', '--volumes', 'container'))
+            with (patch('publish.docker', side_effect=docker) as run,
+                  patch('publish.subprocess.check_output', return_value='  Machine: AArch64\n')):
+                binary, checksum = publish.package_binary(IMAGE, Path(directory), 'linux/arm64')
+                self.assertEqual(binary.read_bytes(), b'ELF fixture')
+                self.assertEqual(checksum.read_text().split()[-1], binary.name)
+                self.assertEqual(run.call_args.args, ('rm', '--volumes', 'container'))
 
-    def test_release_only_goes_public_after_notice_upload(self):
+    def test_release_only_goes_public_after_asset_uploads(self):
         for upload_status in (201, 413):
             with self.subTest(upload_status=upload_status), tempfile.TemporaryDirectory() as directory:
                 binary = Path(directory) / 'caddy-linux-arm64'
                 checksum = binary.with_suffix('.sha256')
-                notice = binary.with_suffix('.NOTICES')
-                assets = (binary, checksum, notice)
-                files = {binary.name: b'ELF fixture', checksum.name: b'checksum fixture', notice.name: b'notice fixture'}
+                assets = (binary, checksum)
+                files = {binary.name: b'ELF fixture', checksum.name: b'checksum fixture'}
                 for asset in assets:
                     asset.write_bytes(files[asset.name])
                 release = publish.ForgejoRelease.__new__(publish.ForgejoRelease)
@@ -263,7 +252,7 @@ class NativeAssetTests(unittest.TestCase):
                         uploaded[name] = request.data.read()
                         self.assertEqual(int(request.get_header('Content-length')), len(uploaded[name]))
                         response = io.BytesIO()
-                        response.status = upload_status if name == notice.name else 201
+                        response.status = upload_status if name == checksum.name else 201
                     else:
                         self.assertEqual(endpoint, '/releases/42')
                         self.assertEqual(request.get_method(), 'PATCH')

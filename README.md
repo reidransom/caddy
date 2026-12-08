@@ -21,7 +21,7 @@ To track a minor or major release line, use `ghcr.io/reidransom/caddy:2.11` or `
 
 ### Install without Docker
 
-On a Raspberry Pi 3, 4, or 5 running 64-bit Raspberry Pi OS, download `caddy-linux-arm64` and `caddy-linux-arm64.sha256` from the same GitHub release. Use `caddy-linux-amd64` and its checksum on an x86-64 host. The matching `.NOTICES` asset contains third-party license texts. Verify the checksum before installing:
+On a Raspberry Pi 3, 4, or 5 running 64-bit Raspberry Pi OS, download `caddy-linux-arm64` and `caddy-linux-arm64.sha256` from the same GitHub release. Use `caddy-linux-amd64` and its checksum on an x86-64 host. Verify the checksum before installing:
 
 ```sh
 sha256sum --check caddy-linux-arm64.sha256 &&

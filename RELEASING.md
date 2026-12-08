@@ -52,8 +52,7 @@ compatibility, not DNS API access, ACME issuance, or token permissions.
 ## GitHub mirror
 
 - Set the Forgejo Actions variable `PUBLIC_MIRROR_REPO` to the public GitHub
-  `owner/name`. Before the initial sync, review the history for public exposure
-  and clear redistribution rights and notices for the source, image, and binaries.
+  `owner/name`. Before the initial sync, review the history for public exposure.
 - Store `PUBLIC_MIRROR_TOKEN` and `PUBLIC_RELEASE_TOKEN` as separate Forgejo
   Actions secrets. Use fine-grained tokens limited to this GitHub repo, with
   **Contents: Read and write**. The first pushes Git refs; the second manages
@@ -63,11 +62,6 @@ compatibility, not DNS API access, ACME issuance, or token permissions.
   validated tag before building. Keep GitHub read-only for contributors;
   submit changes to the Forgejo source. Retry a failed `main` sync by
   rerunning the mirror workflow.
-- Release assets and images carry the repository `LICENSE`, `NOTICE`, an
-  inventory of license and notice files for Go modules linked into each build,
-  and `alpine-sources.tar.gz` (with `alpine-sources.tar.gz.sha256`) containing
-  corresponding source archives and Alpine `APKBUILD` recipes for copyleft OS
-  packages in the pinned runtime image.
 
 ## Dependency proposals
 
@@ -92,7 +86,7 @@ release tags. To preview proposals without writing anything, run
    in `Dockerfile`. Start the revision at `r1` for each Caddy version; advance it
    for plugin or packaging changes on that version. Never reuse a published tag.
 2. The tag job builds one multi-platform image, smokes both variants, and
-   extracts each static executable with a SHA-256 checksum and notices. It
+   extracts each static executable with a SHA-256 checksum. It
    pushes the immutable release tag to GHCR, verifies the pulled digest against
    the tested image, then updates and verifies the floating `<major>.<minor>`,
    `<major>`, and `latest` tags (for example `2.11`, `2`, and `latest`) against

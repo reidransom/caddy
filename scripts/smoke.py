@@ -46,10 +46,6 @@ def smoke(image, platform):
         mismatches = []
         for pin in pins.modules:
             registered = [mod for mod in nonstandard if matches_module(mod.get("package_url", ""), pin.module)]
-            if pin.replacement is not None:
-                if not registered:
-                    mismatches.append(f"{pin.module}: expected a registered local module")
-                continue
             if dependencies.get(pin.module) != pin.version:
                 mismatches.append(f"{pin.module}: expected {pin.version}, got {dependencies.get(pin.module)}")
             for mod in registered:

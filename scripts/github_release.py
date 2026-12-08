@@ -12,9 +12,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from alpine_sources import ARCHIVE_NAME, ARCHIVE_SHA256_NAME
-from pins import DIGEST, PLATFORMS, ROOT, load_pins
-from publish import NOTICE_NAMES, ReleaseError, open_request, release_notes, validate_registry, validate_tag
+from pins import DIGEST, PLATFORMS, load_pins
+from publish import ReleaseError, open_request, release_notes, validate_registry, validate_tag
 
 
 class HTTPSRedirect(HTTPRedirectHandler):
@@ -102,12 +101,7 @@ def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory, *, lo
         raise ReleaseError("Forgejo release does not contain exactly one verified GHCR digest for the configured package")
 
     binaries = [f"caddy-{platform.replace('/', '-')}" for platform in PLATFORMS]
-    notices = [name for name in NOTICE_NAMES if (ROOT / name).is_file()]
-    expected = (
-        [name + suffix for name in binaries for suffix in ("", ".sha256", ".NOTICES")]
-        + [ARCHIVE_NAME, ARCHIVE_SHA256_NAME]
-        + notices
-    )
+    expected = [name + suffix for name in binaries for suffix in ("", ".sha256")]
     source_files = attachments(source["assets"])
     digests = {}
     for name in expected:
@@ -130,19 +124,6 @@ def from_forgejo(api, tag, commit, tag_object, ghcr_repo, pins, directory, *, lo
         with (directory / f"{name}.sha256").open("rb") as stream:
             if stream.read(len(checksum) + 1) != checksum:
                 raise ReleaseError(f"Forgejo checksum mismatch for {name}")
-        notice = directory / f"{name}.NOTICES"
-        if notice.stat().st_size == 0:
-            raise ReleaseError(f"Forgejo attachment {notice.name} is empty")
-    source_checksum = f"{digests[ARCHIVE_NAME]}  {ARCHIVE_NAME}\n".encode("ascii")
-    if (directory / ARCHIVE_NAME).stat().st_size == 0:
-        raise ReleaseError(f"Forgejo attachment {ARCHIVE_NAME} is empty")
-    with (directory / ARCHIVE_SHA256_NAME).open("rb") as stream:
-        if stream.read(len(source_checksum) + 1) != source_checksum:
-            raise ReleaseError(f"Forgejo checksum mismatch for {ARCHIVE_NAME}")
-    for name in notices:
-        with (ROOT / name).open("rb") as stream:
-            if sha256(stream) != digests[name]:
-                raise ReleaseError(f"Forgejo attachment differs from the reviewed {name}")
     # Do not copy arbitrary Forgejo notes or additional attachments to the public repo.
     return release_notes(refs[0], pins), digests
 

@@ -137,9 +137,8 @@ def plan(pins, upstream):
     caddy = caddy_proposal(pins, upstream)
     if caddy:
         yield caddy
-    versioned = [pin for pin in pins.modules if pin.version is not None]
-    label_counts = Counter(pin.label for pin in versioned)
-    for pin in versioned:
+    label_counts = Counter(pin.label for pin in pins.modules)
+    for pin in pins.modules:
         old = pin.version
         latest = upstream.module_info(pin.module)
         new = latest["Version"]

@@ -9,20 +9,16 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 CADDY_RELEASE = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 GO_VERSION = rf"v{CADDY_RELEASE}(?:-[0-9A-Za-z.-]+)?(?:\+incompatible)?"
 GO_MODULE = r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)+"
-LOCAL_PATH = r"/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*"
 PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
 @dataclass(frozen=True)
 class ModulePin:
     module: str
-    version: str | None = None
-    replacement: str | None = None
+    version: str
 
     @property
     def spec(self):
-        if self.replacement is not None:
-            return f"{self.module}={self.replacement}"
         return f"{self.module}@{self.version}"
 
     @property
@@ -47,24 +43,16 @@ def load_modules(path=MODULES_FILE):
             continue
         if any(ch.isspace() for ch in line):
             raise ValueError(f"{path}:{lineno}: unexpected whitespace in module spec {line!r}")
-        if version_match := re.fullmatch(rf"({GO_MODULE})@({GO_VERSION})", line):
-            module, version = version_match.groups()
-            pin = ModulePin(module=module, version=version)
-        elif local_match := re.fullmatch(rf"({GO_MODULE})=({LOCAL_PATH})", line):
-            module, replacement = local_match.groups()
-            if ".." in replacement.split("/"):
-                raise ValueError(f"{path}:{lineno}: invalid local replacement path {replacement!r}")
-            pin = ModulePin(module=module, replacement=replacement)
-        else:
-            raise ValueError(
-                f"{path}:{lineno}: expected pinned <module>@<version> or <module>=<local-path>, got {line!r}"
-            )
-        if ".." in pin.module.split("/"):
-            raise ValueError(f"{path}:{lineno}: invalid module path {pin.module!r}")
-        if pin.module in seen:
-            raise ValueError(f"{path}:{lineno}: duplicate module {pin.module!r}")
-        seen.add(pin.module)
-        modules.append(pin)
+        match = re.fullmatch(rf"({GO_MODULE})@({GO_VERSION})", line)
+        if not match:
+            raise ValueError(f"{path}:{lineno}: expected pinned <module>@<version>, got {line!r}")
+        module, version = match.groups()
+        if ".." in module.split("/"):
+            raise ValueError(f"{path}:{lineno}: invalid module path {module!r}")
+        if module in seen:
+            raise ValueError(f"{path}:{lineno}: duplicate module {module!r}")
+        seen.add(module)
+        modules.append(ModulePin(module=module, version=version))
     return tuple(modules)
 
 

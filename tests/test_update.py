@@ -11,10 +11,10 @@ from pins import DOCKERFILE, MODULES_FILE, ModulePin, load_modules, load_pins
 from update import CADDY_MODULE, Upstream, plan
 
 CADDY = "v2.11.2"
-DIGITALOCEAN_MODULE = "github.com/libdns/digitalocean"
+DIGITALOCEAN_MODULE = "github.com/caddy-dns/digitalocean"
 CLOUDFLARE_MODULE = "github.com/caddy-dns/cloudflare"
 ROUTE53_MODULE = "github.com/caddy-dns/route53"
-DIGITALOCEAN = "v0.0.0-20250606071607-dfa7af5c2e31"
+DIGITALOCEAN = "v0.0.0-20250606074528-04bde2867106"
 CLOUDFLARE = "v0.2.4"
 ROUTE53 = "v1.6.0"
 OLDER_COMMIT = "2025-05-01T00:00:00Z"
@@ -45,8 +45,7 @@ class ModuleConfigTest(unittest.TestCase):
                 "# Custom DNS providers\n"
                 "\n"
                 f"  {ROUTE53_MODULE}@{ROUTE53}  # AWS Route 53\n"
-                f"{CLOUDFLARE_MODULE}@{CLOUDFLARE}\n"
-                "caddy-dns.local/custom=/src/custom\n",
+                f"{CLOUDFLARE_MODULE}@{CLOUDFLARE}\n",
                 encoding="utf-8",
             )
             self.assertEqual(
@@ -54,7 +53,6 @@ class ModuleConfigTest(unittest.TestCase):
                 (
                     ModulePin(ROUTE53_MODULE, version=ROUTE53),
                     ModulePin(CLOUDFLARE_MODULE, version=CLOUDFLARE),
-                    ModulePin("caddy-dns.local/custom", replacement="/src/custom"),
                 ),
             )
 
@@ -64,7 +62,7 @@ class ModuleConfigTest(unittest.TestCase):
             ("floating latest", f"{ROUTE53_MODULE}@latest\n"),
             ("whitespace", f"{ROUTE53_MODULE} @{ROUTE53}\n"),
             ("duplicate", f"{CLOUDFLARE_MODULE}@{CLOUDFLARE}\n{CLOUDFLARE_MODULE}@v0.2.5\n"),
-            ("path traversal", "caddy-dns.local/bad=/src/../etc\n"),
+            ("local replacement", "caddy-dns.local/custom=/src/custom\n"),
         )
         for label, contents in invalid_cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tempdir:
@@ -102,7 +100,6 @@ class DependencyProposalsTest(unittest.TestCase):
         self.modules_source = (
             "# Pinned modules\n"
             f"{DIGITALOCEAN_MODULE}@{DIGITALOCEAN}\n"
-            "caddy-dns.local/digitalocean=/src/digitalocean\n"
             f"{CLOUDFLARE_MODULE}@{CLOUDFLARE} # Cloudflare DNS\n"
         )
         tempdir = tempfile.TemporaryDirectory()

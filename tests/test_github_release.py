@@ -76,7 +76,6 @@ class GitHubReleaseTests(unittest.TestCase):
             data = name.encode()
             self.write(name, data)
             self.write(f'{name}.sha256', f'{digest(data)}  {name}\n'.encode())
-            self.write(f'{name}.NOTICES', f'License inventory for {name}\n'.encode())
 
     def write(self, name, data):
         (self.directory / name).write_bytes(data)
@@ -145,36 +144,18 @@ class ForgejoSourceTests(unittest.TestCase):
             '',
             '',
             (
-                ModulePin('github.com/libdns/digitalocean', version='v0.0.1'),
-                ModulePin('caddy-dns.local/digitalocean', replacement='/src/digitalocean'),
+                ModulePin('github.com/caddy-dns/digitalocean', version='v0.0.1'),
                 ModulePin('github.com/caddy-dns/cloudflare', version='v0.2.4'),
             ),
         )
-        for corrupt in (None, 'binary', 'notice', 'alpine_sources'):
+        for corrupt in (None, 'binary'):
             with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as work:
-                root = Path(work) / 'checkout'
-                root.mkdir()
-                (root / 'LICENSE').write_bytes(b'reviewed license')
-                (root / 'NOTICE').write_bytes(b'reviewed notice')
-                payloads = {
-                    'LICENSE': (root / 'LICENSE').read_bytes(),
-                    'NOTICE': (root / 'NOTICE').read_bytes(),
-                    'alpine-sources.tar.gz': b'alpine sources archive',
-                    'private.txt': b'not for publication',
-                }
-                payloads['alpine-sources.tar.gz.sha256'] = (
-                    f"{digest(payloads['alpine-sources.tar.gz'])}  alpine-sources.tar.gz\n".encode()
-                )
+                payloads = {'private.txt': b'not for publication'}
                 for name in ('caddy-linux-amd64', 'caddy-linux-arm64'):
                     payloads[name] = name.encode()
                     payloads[f'{name}.sha256'] = f'{digest(payloads[name])}  {name}\n'.encode()
-                    payloads[f'{name}.NOTICES'] = f'License inventory for {name}\n'.encode()
                 if corrupt == 'binary':
                     payloads['caddy-linux-arm64'] += b'corrupted'
-                elif corrupt == 'notice':
-                    payloads['caddy-linux-arm64.NOTICES'] = b''
-                elif corrupt == 'alpine_sources':
-                    payloads['alpine-sources.tar.gz'] += b'corrupted'
 
                 def response(path):
                     if path == f'/tags/{TAG}':
@@ -192,23 +173,17 @@ class ForgejoSourceTests(unittest.TestCase):
                     return digest(data)
 
                 api = API('https://forge.example/api/v1/repos/example/caddy-dns', 'fixture')
-                with patch('github_release.ROOT', root), patch.object(api, 'request', side_effect=response), \
+                with patch.object(api, 'request', side_effect=response), \
                      patch.object(api, 'download', side_effect=download):
                     if corrupt == 'binary':
                         with self.assertRaisesRegex(ReleaseError, 'checksum mismatch.*arm64'):
-                            from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
-                    elif corrupt == 'notice':
-                        with self.assertRaisesRegex(ReleaseError, 'arm64\\.NOTICES is empty'):
-                            from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
-                    elif corrupt == 'alpine_sources':
-                        with self.assertRaisesRegex(ReleaseError, 'checksum mismatch.*alpine-sources'):
                             from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                     else:
                         notes, assets = from_forgejo(api, TAG, COMMIT, TAG_ID, GHCR, pins, Path(work))
                         self.assertIn(REF, notes)
                         self.assertIn(f'`{GHCR}:2.11`, `{GHCR}:2`, `{GHCR}:latest`', notes)
-                        self.assertIn('matching `.sha256` and `.NOTICES` files', notes)
-                        self.assertIn('- `github.com/libdns/digitalocean`: `v0.0.1`', notes)
+                        self.assertIn('matching `.sha256` file', notes)
+                        self.assertIn('- `github.com/caddy-dns/digitalocean`: `v0.0.1`', notes)
                         self.assertIn('- `github.com/caddy-dns/cloudflare`: `v0.2.4`', notes)
                         self.assertNotIn('private operator notes', notes)
                         self.assertEqual(assets, {n: digest(data) for n, data in payloads.items() if n != 'private.txt'})
